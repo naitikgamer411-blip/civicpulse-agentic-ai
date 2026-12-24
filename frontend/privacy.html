@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Notice — CivicPulse</title>
+  <script>
+    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/animations.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container navbar">
+      <a href="index.html" class="brand"><span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
+      <nav class="nav-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a></nav>
+      <div class="nav-actions">
+        <a href="profile.html" class="nav-admin-btn" id="navAccountBtn">Sign Up / Login</a>
+        <div class="theme-menu">
+          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme"><span data-theme-icon></span></button>
+          <div class="theme-dropdown" role="menu"><button type="button" class="theme-option" data-theme-choice="light">Light</button><button type="button" class="theme-option" data-theme-choice="dark">Dark</button><button type="button" class="theme-option" data-theme-choice="system">System</button></div>
+        </div>
+        <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobileDrawer"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <div id="mobileDrawer" class="mobile-drawer"><nav class="mobile-drawer-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a><a href="profile.html" class="nav-admin-btn">Sign Up / Login</a></nav></div>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="section-eyebrow">DPDP-Aligned Notice</div>
+        <h1>Privacy Notice</h1>
+        <p>How CivicPulse collects, minimizes, protects, and deletes personal data in alignment with India's Digital Personal Data Protection (DPDP) principles.</p>
+      </div>
+    </section>
+    <section class="section-sm">
+      <div class="container">
+        <div class="card legal-card">
+          <div class="card-body">
+            <h2>1. Data We Collect</h2>
+            <ul>
+              <li><strong>Grievance Details:</strong> Category, description, street/landmark text, optional GPS/map pin coordinates, and optional evidence photo (compressed client-side with EXIF metadata stripped).</li>
+              <li><strong>Optional Citizen Account:</strong> Full name, email, optional phone number, ward/area, and salted PBKDF2-SHA256 password hash.</li>
+              <li><strong>No Government IDs:</strong> CivicPulse <strong>never</strong> requests or requires Aadhaar, PAN, passport, or any government-issued ID number.</li>
+            </ul>
+            <h2>2. Purpose of Processing</h2>
+            <p>Data is used exclusively for classifying civic grievances, assigning departments, calculating SLA targets, detecting duplicate reports, enabling community upvoting, and providing status updates to citizens.</p>
+            <h2>3. Automated PII Protection &amp; AI Guardrails</h2>
+            <ul>
+              <li>Before calling Google Gemini, deterministic guardrails automatically redact phone numbers, emails, 12-digit Aadhaar-like numbers, PAN patterns, and API tokens from complaint descriptions and assistant messages.</li>
+              <li>Optional citizen contact details are stored strictly in private database columns and are <strong>never</strong> included in AI prompts, public list APIs, bare-ID tracking responses, or map popups.</li>
+              <li>Uploaded photos are restricted to authenticated ticket owners and authorized officials; hidden EXIF camera/GPS metadata is stripped before upload.</li>
+            </ul>
+            <h2>4. Retention &amp; Ephemeral Hosting Notice</h2>
+            <p>CivicPulse persists records in a local SQLite database (<code>data/civicpulse.db</code>) preloaded with 12 seeded demo records. On Render Free Tier hosting, container restarts automatically revert SQLite storage to the seeded baseline.</p>
+            <h2>5. Your Rights &amp; Consent Withdrawal</h2>
+            <ul>
+              <li><strong>Access &amp; Portability:</strong> Signed-in citizens may export their own profile and complaint records via <em>Export My Data (JSON)</em> on <a href="profile.html">My Profile</a>.</li>
+              <li><strong>Consent Withdrawal &amp; Erasure:</strong> Use <em>Delete My Account</em> on <a href="profile.html">My Profile</a> to permanently remove your account, revoke all sessions, and detach personal contact fields from filed complaints.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand"><a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a><p>Powered by FastAPI + SQLite (12 seeded demo records; Render Free Tier restarts revert local SQLite to seed state) and a live Gemini 4-agent triage pipeline with HITL approval.</p></div>
+        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="assistant.html">AI Civic Assistant</a></li></ul></div>
+        <div class="footer-col"><h4>Account</h4><ul class="footer-links"><li><a href="profile.html">Sign Up / Login</a></li><li><a href="profile.html">My Complaints</a></li></ul></div>
+        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Official Login</a></li></ul></div>
+      </div>
+      <div class="footer-bottom"><span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span><span>Not an emergency service — call <strong>112</strong> for emergencies.</span></div>
+      <div class="naming-legend"><span><strong>CivicPulse</strong> = Platform name</span><span><strong>SCG-YYYY-NNNN</strong> = Ticket ID format</span><span><strong>agentic-ai</strong> = 4-agent pipeline deployment</span></div>
+    </div>
+  </footer>
+  <script src="js/main.js"></script>
+  <script src="js/interactions.js"></script>
+</body>
+</html>

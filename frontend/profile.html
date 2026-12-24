@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Citizen Profile — CivicPulse</title>
+  <script>
+    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/animations.css" />
+</head>
+<body>
+  <header class="site-header">
+    <div class="container navbar">
+      <a href="index.html" class="brand"><span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
+      <nav class="nav-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a></nav>
+      <div class="nav-actions">
+        <a href="profile.html" class="nav-admin-btn active" id="navAccountBtn">Sign Up / Login</a>
+        <div class="theme-menu">
+          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme"><span data-theme-icon></span></button>
+          <div class="theme-dropdown" role="menu"><button type="button" class="theme-option" data-theme-choice="light">Light</button><button type="button" class="theme-option" data-theme-choice="dark">Dark</button><button type="button" class="theme-option" data-theme-choice="system">System</button></div>
+        </div>
+        <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobileDrawer"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+  <div id="mobileDrawer" class="mobile-drawer"><nav class="mobile-drawer-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a><a href="profile.html" class="nav-admin-btn">Sign Up / Login</a></nav></div>
+
+  <main>
+    <section class="page-hero">
+      <div class="container">
+        <div class="page-hero-top">
+          <div>
+            <div class="section-eyebrow">Citizen Account</div>
+            <h1>Sign Up, Login &amp; My Complaints</h1>
+            <p>Link filed grievances to your profile, view private evidence photos, export your data, or delete your account anytime. No government IDs required.</p>
+          </div>
+          <span class="privacy-shield-badge" title="Passwords hashed with PBKDF2-SHA256 + per-user random salt">Privacy Protected</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-sm">
+      <div class="container">
+        <div class="demo-banner" style="margin-bottom:var(--space-5);" role="note">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>
+          <div><strong>Storage Notice:</strong> Citizen accounts and newly submitted records persist in FastAPI + SQLite, and automatically reset to the 12 seeded demo records whenever the Render Free Tier container restarts.</div>
+        </div>
+
+        <!-- Logged-Out View (Sliding Tabs: Login / Sign Up) -->
+        <div id="authView" class="card" style="max-width:520px;margin:0 auto;" data-tab-container>
+          <div class="card-header" style="justify-content:center;">
+            <div class="cp-tabs" role="tablist" aria-label="Citizen authentication">
+              <button type="button" class="cp-tab-btn active" role="tab" aria-selected="true" data-tab-target="tabLogin">Login</button>
+              <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="tabSignup">Create Account</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div id="authError" class="login-error" role="alert"></div>
+
+            <div id="tabLogin" class="cp-tab-panel active">
+              <form id="citizenLoginForm" novalidate>
+                <div class="form-group">
+                  <label class="form-label" for="citLoginEmail">Email Address</label>
+                  <input type="email" id="citLoginEmail" class="form-control" autocomplete="username" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="citLoginPassword">Password</label>
+                  <input type="password" id="citLoginPassword" class="form-control" autocomplete="current-password" required />
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Sign In</button>
+              </form>
+            </div>
+
+            <div id="tabSignup" class="cp-tab-panel">
+              <form id="citizenSignupForm" novalidate>
+                <div class="form-group">
+                  <label class="form-label" for="citFullName">Full Name <span class="required-mark">*</span></label>
+                  <input type="text" id="citFullName" class="form-control" placeholder="e.g., Ananya Rao" required />
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="citSignupEmail">Email Address <span class="required-mark">*</span></label>
+                  <input type="email" id="citSignupEmail" class="form-control" placeholder="you@example.com" required />
+                </div>
+                <div class="form-row">
+                  <div class="form-group">
+                    <label class="form-label" for="citPhone">Phone <span class="optional-tag">Optional</span></label>
+                    <input type="tel" id="citPhone" class="form-control" placeholder="+91 98765 43210" />
+                  </div>
+                  <div class="form-group">
+                    <label class="form-label" for="citWard">Ward / Area <span class="optional-tag">Optional</span></label>
+                    <input type="text" id="citWard" class="form-control" placeholder="e.g., Connaught Place" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label class="form-label" for="citSignupPassword">Password (min 6 chars) <span class="required-mark">*</span></label>
+                  <input type="password" id="citSignupPassword" class="form-control" minlength="6" required />
+                </div>
+                <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:var(--space-4);">CivicPulse never asks for Aadhaar, PAN, or any government ID.</p>
+                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Create Citizen Account</button>
+              </form>
+            </div>
+          </div>
+        </div>
+
+        <!-- Signed-In Profile View -->
+        <div id="profileView" class="profile-grid" style="display:none;">
+          <aside class="card">
+            <div class="card-header">
+              <h2 style="font-size:1.05rem;">My Profile</h2>
+              <button type="button" id="citizenLogoutBtn" class="btn btn-secondary btn-sm">Logout</button>
+            </div>
+            <div class="card-body">
+              <div style="display:flex;flex-direction:column;gap:0.65rem;font-size:0.9rem;">
+                <div><span class="kv-label">Name</span><div id="profName" class="kv-value">—</div></div>
+                <div><span class="kv-label">Email</span><div id="profEmail" class="kv-value">—</div></div>
+                <div><span class="kv-label">Phone (Private)</span><div id="profPhone" class="kv-value">—</div></div>
+                <div><span class="kv-label">Ward / Area</span><div id="profWard" class="kv-value">—</div></div>
+              </div>
+              <div style="display:flex;flex-direction:column;gap:0.55rem;margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--border-color);">
+                <a href="complaint.html" class="btn btn-primary btn-sm" style="width:100%;">Register New Complaint</a>
+                <button type="button" id="exportMyDataBtn" class="btn btn-secondary btn-sm" style="width:100%;">Export My Data (JSON)</button>
+                <button type="button" id="openDeleteAccountBtn" class="btn btn-danger-outline btn-sm" style="width:100%;">Delete My Account</button>
+              </div>
+            </div>
+          </aside>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 style="font-size:1.08rem;">My Filed Complaints</h2>
+              <span id="profComplaintCount" class="badge" style="background:var(--bg-surface-alt);color:var(--text-secondary);">0</span>
+            </div>
+            <div class="card-body" id="myComplaintsList">
+              <p style="color:var(--text-muted);font-size:0.9rem;">No complaints linked to your account yet.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Typed DELETE Account Confirmation Modal -->
+  <div id="deleteAccountModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delAccTitle" aria-hidden="true">
+    <div class="modal-dialog" style="max-width:440px;">
+      <div class="modal-header">
+        <h3 id="delAccTitle" style="font-size:1.1rem;">Delete My Account</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="deleteAccountModal" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <p style="font-size:0.89rem;color:var(--text-secondary);margin-bottom:var(--space-4);">This permanently deletes your profile, revokes all active sessions, and detaches your personal contact details from stored complaints. Type <strong>DELETE</strong> below to confirm.</p>
+        <input type="text" id="deleteConfirmInput" class="form-control" placeholder="Type DELETE" />
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="deleteAccountModal">Cancel</button>
+        <button type="button" id="confirmDeleteAccountBtn" class="btn btn-danger-outline btn-sm" disabled>Permanently Delete</button>
+      </div>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand"><a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a><p>Powered by FastAPI + SQLite (12 seeded demo records; Render Free Tier restarts revert local SQLite to seed state) and a live Gemini 4-agent triage pipeline with HITL approval.</p></div>
+        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="assistant.html">AI Civic Assistant</a></li></ul></div>
+        <div class="footer-col"><h4>Account</h4><ul class="footer-links"><li><a href="profile.html">Sign Up / Login</a></li><li><a href="profile.html">My Complaints</a></li></ul></div>
+        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Official Login</a></li></ul></div>
+      </div>
+      <div class="footer-bottom"><span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span><span>Not an emergency service — call <strong>112</strong> for emergencies.</span></div>
+      <div class="naming-legend"><span><strong>CivicPulse</strong> = Platform name</span><span><strong>SCG-YYYY-NNNN</strong> = Ticket ID format</span><span><strong>agentic-ai</strong> = 4-agent pipeline deployment</span></div>
+    </div>
+  </footer>
+
+  <script src="js/main.js"></script>
+  <script src="js/interactions.js"></script>
+  <script src="js/profile.js"></script>
+</body>
+</html>

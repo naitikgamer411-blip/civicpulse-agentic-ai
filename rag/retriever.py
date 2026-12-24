@@ -21,9 +21,37 @@ _STOP_WORDS = {
 }
 
 
-def _tokenize(text: str) -> List[str]:
+_QUERY_EXPANSIONS = {
+    "photo": ["photographic", "image", "evidence", "upload", "multimodal"],
+    "picture": ["photographic", "image", "evidence"],
+    "image": ["photographic", "evidence", "upload"],
+    "upload": ["evidence", "photographic", "image"],
+    "kachra": ["garbage", "waste", "sanitation", "bin"],
+    "kuda": ["garbage", "waste", "sanitation"],
+    "paani": ["water", "waterlogging", "supply", "leak"],
+    "pani": ["water", "waterlogging", "supply"],
+    "gaddha": ["pothole", "road", "asphalt"],
+    "sadak": ["road", "pothole"],
+    "bijli": ["streetlight", "electrical", "wire", "power"],
+    "light": ["streetlight", "pole", "lighting"],
+    "naala": ["drainage", "sewage", "drain"],
+    "nali": ["drainage", "drain"],
+    "sla": ["deadline", "hours", "tier", "response"],
+    "urgent": ["critical", "safety", "emergency"],
+    "approval": ["hitl", "human", "supervisor"],
+}
+
+
+def _tokenize(text: str, expand: bool = False) -> List[str]:
     words = re.findall(r"[a-z0-9]+", (text or "").lower())
-    return [w for w in words if len(w) >= 3 and w not in _STOP_WORDS]
+    base = [w for w in words if len(w) >= 3 and w not in _STOP_WORDS]
+    if not expand:
+        return base
+    out = list(base)
+    for w in base:
+        if w in _QUERY_EXPANSIONS:
+            out.extend(_QUERY_EXPANSIONS[w])
+    return out
 
 
 def _slugify(title: str) -> str:
@@ -91,7 +119,7 @@ class PolicyRetriever:
         if not self.chunks:
             return []
 
-        q_tokens = _tokenize(query)
+        q_tokens = _tokenize(query, expand=True)
         if not q_tokens:
             return [
                 {

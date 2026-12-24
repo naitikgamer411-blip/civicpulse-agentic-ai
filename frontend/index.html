@@ -4,41 +4,39 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CivicPulse — Smart Civic Grievance Platform</title>
-  <meta name="description" content="Report civic issues, track complaints, and help build a better city through a transparent smart-city grievance management prototype." />
-
-  <!-- Prevent flash of wrong theme before CSS renders -->
+  <meta name="description" content="Report civic issues, track complaints, and collaborate with city operations through a FastAPI + SQLite + Gemini 4-agent civic platform." />
   <script>
-    (function () {
-      try {
-        var pref = localStorage.getItem('civicpulse_theme') || 'system';
-        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-      } catch (e) {}
-    })();
+    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();
   </script>
-
-  <!-- Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-
-  <!-- MapLibre GL JS (OpenFreeMap public Liberty style, no API key required) -->
-  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" />
-
-  <!-- Shared Stylesheet -->
+  <!-- Leaflet Primary Map (Google Maps loads dynamically only if GOOGLE_MAPS_API_KEY is set on backend) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <link rel="stylesheet" href="css/style.css" />
+  <link rel="stylesheet" href="css/animations.css" />
 </head>
 <body>
+  <!-- Snappy Opening Intro Overlay (once per session, click to skip) -->
+  <div id="cpIntroOverlay" class="cp-intro-overlay" role="presentation" title="Click to skip">
+    <div class="cp-intro-radar" aria-hidden="true">
+      <span class="cp-intro-ring"></span>
+      <span class="cp-intro-ring"></span>
+      <span class="brand-mark" style="width:52px;height:52px;border-radius:14px;">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+      </span>
+    </div>
+    <div class="cp-intro-wordmark">CivicPulse</div>
+    <div class="cp-intro-sweep" aria-hidden="true"></div>
+    <div class="cp-intro-skip">Click anywhere to skip</div>
+  </div>
+
   <!-- Global Navigation -->
   <header class="site-header">
     <div class="container navbar">
       <a href="index.html" class="brand" aria-label="CivicPulse Home">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M3 21h18"/>
-            <path d="M5 21V7l7-4 7 4v14"/>
-            <path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/>
-          </svg>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg>
         </span>
         <span class="brand-text">
           <span class="brand-name">CivicPulse</span>
@@ -54,32 +52,14 @@
       </nav>
 
       <div class="nav-actions">
-        <a href="admin.html" class="nav-admin-btn">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
-          Admin Login
-        </a>
+        <a href="profile.html" class="nav-admin-btn" id="navAccountBtn">Sign Up / Login</a>
 
-        <!-- Theme Dropdown (Light / Dark / System) -->
         <div class="theme-menu">
-          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme">
-            <span data-theme-icon></span>
-          </button>
+          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme"><span data-theme-icon></span></button>
           <div class="theme-dropdown" role="menu" aria-label="Theme options">
-            <button type="button" class="theme-option" data-theme-choice="light" role="menuitem">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-              Light
-              <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
-            </button>
-            <button type="button" class="theme-option" data-theme-choice="dark" role="menuitem">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-              Dark
-              <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
-            </button>
-            <button type="button" class="theme-option" data-theme-choice="system" role="menuitem">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
-              System
-              <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
-            </button>
+            <button type="button" class="theme-option" data-theme-choice="light" role="menuitem">Light</button>
+            <button type="button" class="theme-option" data-theme-choice="dark" role="menuitem">Dark</button>
+            <button type="button" class="theme-option" data-theme-choice="system" role="menuitem">System</button>
           </div>
         </div>
 
@@ -90,156 +70,142 @@
     </div>
   </header>
 
-  <!-- Mobile Navigation Drawer -->
   <div id="mobileDrawer" class="mobile-drawer" role="region" aria-label="Mobile menu">
     <nav class="mobile-drawer-links">
       <a href="index.html" class="nav-link active">Home</a>
       <a href="complaint.html" class="nav-link">Register Complaint</a>
       <a href="track.html" class="nav-link">Track Complaint</a>
       <a href="assistant.html" class="nav-link">AI Civic Assistant</a>
-      <a href="admin.html" class="nav-admin-btn">Admin Login</a>
+      <a href="profile.html" class="nav-admin-btn">Sign Up / Login</a>
     </nav>
   </div>
 
   <main>
-    <!-- A. Hero Section -->
+    <!-- Hero Section with 3D Video Support + hero-city.webp Fallback -->
     <section class="hero" aria-label="Hero banner">
       <img src="assets/hero-city.webp" alt="Smart city skyline with illuminated boulevards at twilight" class="hero-bg" />
+      <video id="heroBgVideo" class="hero-video" autoplay muted loop playsinline preload="metadata" poster="assets/hero-city.webp" aria-hidden="true">
+        <source src="assets/hero-city.webm" type="video/webm" />
+        <source src="assets/hero-city.mp4" type="video/mp4" />
+      </video>
       <div class="hero-overlay" aria-hidden="true"></div>
       <div class="container">
         <div class="hero-content">
           <div class="hero-eyebrow">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
-            Smart City Grievance Management Platform
+            FastAPI + SQLite + Gemini 4-Agent Civic Platform
           </div>
           <h1 class="hero-title">Your City, Your Voice.</h1>
           <p class="hero-subtitle">
-            Report civic issues, track complaints and help build a better city through a smarter and more transparent grievance management platform.
+            Report civic issues, track complaints, and collaborate with municipal teams through our AI-assisted, policy-grounded grievance operations platform.
           </p>
           <div class="hero-actions">
             <a href="complaint.html" class="btn btn-primary btn-lg">
               Register a Complaint
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
             </a>
-            <a href="track.html" class="btn btn-hero-secondary btn-lg">
-              Track Your Complaint
-            </a>
+            <a href="track.html" class="btn btn-hero-secondary btn-lg">Track Your Complaint</a>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- B. Quick Action Cards -->
+    <!-- Quick Action Cards -->
     <section class="quick-actions-wrap" aria-label="Quick actions">
       <div class="container">
         <div class="quick-actions-grid">
           <a href="complaint.html" class="action-card">
-            <div class="action-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
-            </div>
+            <div class="action-icon"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg></div>
             <h3>Register a Complaint</h3>
-            <p>Report garbage, potholes, streetlights, water supply, or drainage issues with location details and photo evidence.</p>
-            <span class="action-link">
-              Start report
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
-            </span>
+            <p>Pin exact GPS coordinates, attach EXIF-stripped photo evidence, and receive automated 4-agent SLA triage.</p>
+            <span class="action-link">Start report &rarr;</span>
           </a>
-
           <a href="track.html" class="action-card">
-            <div class="action-icon teal">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-            </div>
+            <div class="action-icon teal"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></div>
             <h3>Track a Complaint</h3>
-            <p>Enter your complaint ID to review department assignment, priority level, and a step-by-step status timeline.</p>
-            <span class="action-link">
-              Check status
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
-            </span>
+            <p>Look up any <code>SCG-YYYY-NNNN</code> ticket ID to monitor department routing, SLA timers, and progress.</p>
+            <span class="action-link">Check status &rarr;</span>
           </a>
-
           <a href="assistant.html" class="action-card">
-            <div class="action-icon indigo">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            </div>
+            <div class="action-icon indigo"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></div>
             <h3>Ask AI Civic Assistant</h3>
-            <p>Get instant guided answers on choosing the right category, submitting reports, and understanding the workflow.</p>
-            <span class="action-link">
-              Open assistant
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
-            </span>
+            <p>Ask free-form questions in English, Hindi, or Hinglish backed by Gemini, Policy RAG, and live SQLite stats.</p>
+            <span class="action-link">Open assistant &rarr;</span>
           </a>
         </div>
       </div>
     </section>
 
-    <!-- C. City Overview (Demo Statistics) -->
+    <!-- Non-Emergency 112 Notice -->
+    <section class="section-sm" style="padding-bottom:0;">
+      <div class="container">
+        <div class="emergency-bar" role="note" style="margin-bottom:0;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4m0 4h.01"/></svg>
+          <span>CivicPulse is not an emergency service. For immediate danger or emergencies, call <strong>112</strong>.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- City Overview (Live Database Metrics) -->
     <section class="section" aria-labelledby="cityOverviewTitle">
       <div class="container">
         <div class="section-header">
           <div>
-            <div class="section-eyebrow">Civic Snapshot</div>
+            <div class="section-eyebrow">Live Database Metrics (includes seeded demo records)</div>
             <h2 id="cityOverviewTitle" class="section-title">City Overview</h2>
-            <p class="section-subtitle">Live summary of municipal grievance records across city departments and service zones.</p>
+            <p class="section-subtitle">Real-time operational counts served directly from FastAPI + SQLite (12 seeded demo records preloaded; Render Free Tier restarts revert local SQLite changes to seed state).</p>
           </div>
+          <span id="serverClockBadge" class="badge-demo">Server Sync</span>
         </div>
 
         <div class="stats-grid">
           <div class="stat-card">
-            <div class="stat-top">
-              <span class="stat-label">Total Complaints</span>
-              <span class="stat-icon-wrap slate" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
-              </span>
-            </div>
-            <div class="stat-value" id="statTotal">12</div>
-            <div class="stat-meta">Tracked across 7 civic categories</div>
+            <div class="stat-top"><span class="stat-label">Total Complaints</span><span class="stat-icon-wrap slate"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg></span></div>
+            <div class="stat-value" id="statTotal">—</div>
+            <div class="stat-meta">Across 7 canonical categories</div>
           </div>
-
           <div class="stat-card">
-            <div class="stat-top">
-              <span class="stat-label">Pending Complaints</span>
-              <span class="stat-icon-wrap amber" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
-              </span>
-            </div>
-            <div class="stat-value" id="statPending">4</div>
-            <div class="stat-meta">Awaiting review or clarification</div>
+            <div class="stat-top"><span class="stat-label">Pending Complaints</span><span class="stat-icon-wrap amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span></div>
+            <div class="stat-value" id="statPending">—</div>
+            <div class="stat-meta">Awaiting review or info</div>
           </div>
-
           <div class="stat-card">
-            <div class="stat-top">
-              <span class="stat-label">In Progress</span>
-              <span class="stat-icon-wrap blue" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4"/></svg>
-              </span>
-            </div>
-            <div class="stat-value" id="statProgress">3</div>
+            <div class="stat-top"><span class="stat-label">In Progress</span><span class="stat-icon-wrap blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M2 12h4m12 0h4"/></svg></span></div>
+            <div class="stat-value" id="statProgress">—</div>
             <div class="stat-meta">Active field operations</div>
           </div>
-
           <div class="stat-card">
-            <div class="stat-top">
-              <span class="stat-label">Resolved Complaints</span>
-              <span class="stat-icon-wrap green" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
-              </span>
-            </div>
-            <div class="stat-value" id="statResolved">5</div>
+            <div class="stat-top"><span class="stat-label">Resolved Complaints</span><span class="stat-icon-wrap green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg></span></div>
+            <div class="stat-value" id="statResolved">—</div>
             <div class="stat-meta">Verified and closed</div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- D. Interactive City Map Preview -->
-    <section class="section" style="padding-top: 0;" aria-labelledby="mapSectionTitle">
+    <!-- Canonical Service Categories (Populated from GET /api/meta) -->
+    <section class="section" style="padding-top:0;" aria-labelledby="categoriesTitle">
       <div class="container">
         <div class="section-header">
           <div>
-            <div class="section-eyebrow">Spatial Preview</div>
-            <h2 id="mapSectionTitle" class="section-title">Interactive City Map</h2>
-            <p class="section-subtitle">Explore civic grievance locations across city zones using MapLibre GL JS and OpenFreeMap Liberty tiles.</p>
+            <div class="section-eyebrow">Single Source of Truth (/api/meta)</div>
+            <h2 id="categoriesTitle" class="section-title">Reportable Civic Categories</h2>
           </div>
+        </div>
+        <div id="homeCategoriesGrid" class="category-grid"></div>
+      </div>
+    </section>
+
+    <!-- Interactive Live City Map (Leaflet Primary + Optional Google Maps) -->
+    <section class="section" style="padding-top:0;" aria-labelledby="mapSectionTitle">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-eyebrow">Spatial View</div>
+            <h2 id="mapSectionTitle" class="section-title">Interactive City Map</h2>
+            <p class="section-subtitle">Markers load strictly from live <code>GET /api/complaints</code> (no hardcoded pins). Zero citizen PII is displayed in public map popups.</p>
+          </div>
+          <span id="mapProviderBadge" class="badge-demo">Leaflet + OSM</span>
         </div>
 
         <div class="map-shell">
@@ -247,12 +213,12 @@
             <form id="mapSearchForm" class="map-search-form" role="search" aria-label="Search complaint markers">
               <div class="input-icon-wrap">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                <input type="search" id="mapSearchInput" class="form-control" placeholder="Search area, category, or ID (e.g. Janpath, Garbage)..." aria-label="Search demo map locations" />
+                <input type="search" id="mapSearchInput" class="form-control" placeholder="Search area, category, or ID (e.g. Janpath, SCG-2026-1042)..." />
               </div>
               <button type="submit" class="btn btn-primary btn-sm">Search</button>
               <button type="button" id="mapResetBtn" class="btn btn-secondary btn-sm">Reset</button>
+              <button type="button" id="mapRefreshBtn" class="btn btn-secondary btn-sm" title="Refresh live complaints from SQLite">Sync</button>
             </form>
-
             <div class="map-legend" aria-label="Marker status legend">
               <span class="legend-item"><span class="legend-dot" style="background:#d97706;"></span>Pending</span>
               <span class="legend-item"><span class="legend-dot" style="background:#2563eb;"></span>In Progress</span>
@@ -262,150 +228,69 @@
           </div>
 
           <div class="map-stage">
-            <div id="cityMap" aria-label="Interactive city map displaying demo complaint markers"></div>
-
-            <!-- Loading State -->
+            <div id="cityMap" aria-label="Interactive live civic complaint map"></div>
             <div id="mapLoadingState" class="map-overlay-state">
               <div class="spinner" aria-hidden="true"></div>
-              <strong>Loading city map preview...</strong>
-              <span style="font-size:0.84rem;">Fetching OpenFreeMap Liberty style tiles.</span>
+              <strong>Loading live complaint map...</strong>
             </div>
-
-            <!-- Error Fallback State -->
             <div id="mapErrorState" class="map-overlay-state hidden" role="alert">
-              <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" style="color:var(--status-info-text);"><circle cx="12" cy="12" r="10"/><path d="M12 8v4m0 4h.01"/></svg>
               <strong>Map Preview Unavailable</strong>
-              <span id="mapErrorMsg" style="font-size:0.88rem;max-width:440px;">Could not load map tiles right now. You can still browse all demo complaints in the Track or Admin pages.</span>
-              <div style="display:flex;gap:0.6rem;flex-wrap:wrap;justify-content:center;">
-                <button type="button" id="mapRetryBtn" class="btn btn-primary btn-sm">Retry Map</button>
-                <a href="track.html" class="btn btn-secondary btn-sm">Open Track Page</a>
-              </div>
+              <span id="mapErrorMsg" style="font-size:0.88rem;max-width:440px;">Could not load map tiles. Browse all complaints via Track Complaint.</span>
+              <button type="button" id="mapRetryBtn" class="btn btn-primary btn-sm">Retry Map</button>
             </div>
           </div>
 
           <div class="map-search-status">
-            <span id="mapSearchStatus">Initializing OpenFreeMap Liberty preview...</span>
-            <span>Map data &copy; OpenFreeMap &amp; OpenStreetMap contributors</span>
+            <span id="mapSearchStatus">Fetching live SQLite complaint coordinates...</span>
+            <span>Map data &copy; OpenStreetMap contributors</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- E. How It Works -->
+    <!-- How It Works -->
     <section class="section workflow-section" aria-labelledby="workflowTitle">
       <div class="container">
         <div class="section-header">
           <div>
             <div class="section-eyebrow">End-to-End Flow</div>
             <h2 id="workflowTitle" class="section-title">How It Works</h2>
-            <p class="section-subtitle">A transparent five-step civic resolution workflow designed for clarity between citizens and city departments.</p>
+            <p class="section-subtitle">A transparent five-step civic resolution pipeline powered by 4 coordinated AI agents and human-in-the-loop governance.</p>
           </div>
         </div>
-
         <div class="workflow-grid">
-          <article class="workflow-step">
-            <span class="step-number">1</span>
-            <h3>Citizen Submits Complaint</h3>
-            <p>Residents report an issue with its category, description, location, and optional image evidence.</p>
-          </article>
-          <article class="workflow-step">
-            <span class="step-number">2</span>
-            <h3>AI Analyses Complaint</h3>
-            <p>In future backend phases, AI will classify the issue, detect duplicates, and suggest priority.</p>
-          </article>
-          <article class="workflow-step">
-            <span class="step-number">3</span>
-            <h3>Department Recommended</h3>
-            <p>The platform recommends the most relevant municipal unit, such as Sanitation, Roads, or Water Works.</p>
-          </article>
-          <article class="workflow-step">
-            <span class="step-number">4</span>
-            <h3>Administrator Reviews</h3>
-            <p>An administrator verifies the report, requests more details if needed, and updates workflow status.</p>
-          </article>
-          <article class="workflow-step">
-            <span class="step-number">5</span>
-            <h3>Citizen Tracks Updates</h3>
-            <p>Citizens follow progress step by step using their Complaint ID until final resolution.</p>
-          </article>
+          <article class="workflow-step"><span class="step-number">1</span><h3>Citizen Submits</h3><p>File via web form, GPS pin, EXIF-stripped photo, or voice-enabled AI assistant.</p></article>
+          <article class="workflow-step"><span class="step-number">2</span><h3>Privacy &amp; AI Triage</h3><p>PII is redacted pre-LLM; Agent 1 classifies category, department &amp; confidence.</p></article>
+          <article class="workflow-step"><span class="step-number">3</span><h3>RAG &amp; Duplicate Check</h3><p>Agent 2 retrieves municipal SLA clauses and checks SQLite for nearby duplicates.</p></article>
+          <article class="workflow-step"><span class="step-number">4</span><h3>SLA &amp; HITL Review</h3><p>Agents 3 &amp; 4 enforce safety floors, SLA hours, and Human-in-the-Loop approval.</p></article>
+          <article class="workflow-step"><span class="step-number">5</span><h3>Track &amp; Rate</h3><p>Follow progress via <code>SCG-YYYY-NNNN</code> and submit a 1–5 star rating after closure.</p></article>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- F. Footer -->
   <footer class="site-footer">
     <div class="container">
       <div class="footer-grid">
         <div class="footer-brand">
-          <a href="index.html" class="brand">
-            <span class="brand-mark" aria-hidden="true">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg>
-            </span>
-            <span class="brand-text">
-              <span class="brand-name">CivicPulse</span>
-              <span class="brand-tag">Smart Civic Platform</span>
-            </span>
-          </a>
-          <p>An AI-assisted smart-city civic grievance management platform built for transparent reporting, SLA tracking, and accountable municipal resolution.</p>
+          <a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
+          <p>Powered by FastAPI + SQLite (12 seeded demo records; Render Free Tier restarts revert local SQLite changes to seed state) and a live Gemini 4-agent triage pipeline with HITL approval.</p>
         </div>
-
-        <div class="footer-col">
-          <h4>Platform</h4>
-          <ul class="footer-links">
-            <li><a href="index.html">Home</a></li>
-            <li><a href="complaint.html">Register Complaint</a></li>
-            <li><a href="track.html">Track Complaint</a></li>
-            <li><a href="assistant.html">AI Civic Assistant</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4>Administration</h4>
-          <ul class="footer-links">
-            <li><a href="admin.html">Admin Command Centre</a></li>
-            <li><a href="admin.html#analytics">Analytics</a></li>
-            <li><a href="admin.html#departments">Departments View</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h4>Information</h4>
-          <ul class="footer-links">
-            <li><button type="button" data-info-modal="contact">Contact Desk</button></li>
-            <li><button type="button" data-info-modal="privacy">Privacy Notice</button></li>
-            <li><button type="button" data-info-modal="terms">Terms of Use</button></li>
-          </ul>
-        </div>
+        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="assistant.html">AI Civic Assistant</a></li></ul></div>
+        <div class="footer-col"><h4>Account</h4><ul class="footer-links"><li><a href="profile.html">Sign Up / Login</a></li><li><a href="profile.html">My Complaints</a></li></ul></div>
+        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Official Login</a></li></ul></div>
       </div>
-
       <div class="footer-bottom">
         <span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span>
-        <span>Enterprise Grievance Management Interface</span>
+        <span>Not an emergency service — call <strong>112</strong> for emergencies.</span>
       </div>
-      <p class="footer-disclaimer">Interactive frontend evaluation environment using client-side sample data stored in your browser.</p>
+      <div class="naming-legend"><span><strong>CivicPulse</strong> = Platform name</span><span><strong>SCG-YYYY-NNNN</strong> = Ticket ID format</span><span><strong>agentic-ai</strong> = 4-agent pipeline deployment</span></div>
     </div>
   </footer>
 
-  <!-- Reusable Footer Info Modal -->
-  <div id="infoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle" aria-hidden="true">
-    <div class="modal-dialog">
-      <div class="modal-header">
-        <h3 id="infoModalTitle" style="font-size:1.1rem;">Information</h3>
-        <button type="button" class="icon-close-btn" data-close-modal="infoModal" aria-label="Close modal">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
-        </button>
-      </div>
-      <div id="infoModalBody" class="modal-body" style="color:var(--text-secondary);font-size:0.92rem;"></div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-primary btn-sm" data-close-modal="infoModal">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- Scripts -->
-  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="js/main.js"></script>
+  <script src="js/interactions.js"></script>
   <script src="js/complaints.js"></script>
 </body>
 </html>

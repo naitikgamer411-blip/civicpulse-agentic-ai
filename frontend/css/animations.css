@@ -1,0 +1,305 @@
+/* ==========================================================================
+   CivicPulse — Motion & Micro-Interactions Suite
+   GPU-composited (transform, opacity), lightweight, and fully disabled under
+   @media (prefers-reduced-motion: reduce).
+   ========================================================================== */
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Cross-page native View Transitions */
+  @view-transition {
+    navigation: auto;
+  }
+
+  .site-header {
+    view-transition-name: cp-navbar;
+  }
+
+  ::view-transition-old(root) {
+    animation: cpPageOut 220ms ease forwards;
+  }
+
+  ::view-transition-new(root) {
+    animation: cpPageIn 280ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  @keyframes cpPageOut {
+    from { opacity: 1; transform: translateY(0); }
+    to { opacity: 0; transform: translateY(-6px); }
+  }
+
+  @keyframes cpPageIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Fallback smooth entry for browsers without cross-document View Transitions */
+  main {
+    animation: cpPageEnter 280ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @keyframes cpPageEnter {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* Tactile spring press on interactive controls */
+  .btn,
+  .nav-link,
+  .nav-admin-btn,
+  .chip-btn,
+  .action-card,
+  .stat-card-interactive,
+  .suggested-btn,
+  .admin-nav-btn,
+  .cp-tab-btn,
+  .page-btn {
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+                background-color 160ms ease,
+                border-color 160ms ease,
+                color 160ms ease,
+                box-shadow 180ms ease;
+  }
+
+  .btn:active:not(:disabled),
+  .chip-btn:active,
+  .cp-tab-btn:active,
+  .page-btn:active:not(:disabled),
+  .suggested-btn:active,
+  .admin-nav-btn:active {
+    transform: scale(0.96);
+  }
+
+  .action-card:active {
+    transform: scale(0.985);
+  }
+
+  /* Origin-aware ripple container */
+  .cp-ripple-host {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .cp-ripple {
+    position: absolute;
+    border-radius: 50%;
+    transform: scale(0);
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.42) 0%, rgba(59, 130, 246, 0.22) 60%, transparent 100%);
+    pointer-events: none;
+    animation: cpRippleWave 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    z-index: 2;
+  }
+
+  [data-theme="light"] .btn-secondary .cp-ripple,
+  [data-theme="light"] .nav-link .cp-ripple,
+  [data-theme="light"] .action-card .cp-ripple,
+  [data-theme="light"] .chip-btn .cp-ripple,
+  [data-theme="light"] .cp-tab-btn .cp-ripple {
+    background: radial-gradient(circle, rgba(29, 78, 216, 0.22) 0%, rgba(29, 78, 216, 0.08) 70%, transparent 100%);
+  }
+
+  @keyframes cpRippleWave {
+    to {
+      transform: scale(3.2);
+      opacity: 0;
+    }
+  }
+
+  /* Soft global click-ring pulse */
+  .cp-click-ring {
+    position: fixed;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid var(--accent);
+    pointer-events: none;
+    z-index: 9999;
+    transform: translate(-50%, -50%) scale(0.35);
+    opacity: 0.65;
+    animation: cpClickRing 350ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  }
+
+  @keyframes cpClickRing {
+    to {
+      transform: translate(-50%, -50%) scale(1.25);
+      opacity: 0;
+    }
+  }
+
+  /* Action feedback pop */
+  .cp-pop {
+    animation: cpPopBounce 340ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  @keyframes cpPopBounce {
+    0% { transform: scale(1); }
+    40% { transform: scale(1.1); }
+    100% { transform: scale(1); }
+  }
+
+  /* In-page panel fade-slide transition */
+  .admin-view.active,
+  .cp-tab-panel.active {
+    animation: cpPanelEnter 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  @keyframes cpPanelEnter {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}
+
+/* Sliding Active Tab Bar */
+.cp-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.3rem;
+  border-radius: var(--radius-lg);
+  background-color: var(--bg-surface-alt);
+  border: 1px solid var(--border-color);
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.cp-tab-btn {
+  position: relative;
+  z-index: 2;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.87rem;
+  font-weight: 600;
+  padding: 0.5rem 1.05rem;
+  border-radius: var(--radius-md);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.cp-tab-btn.active {
+  color: var(--text-primary);
+}
+
+.cp-tab-indicator {
+  position: absolute;
+  top: 0.3rem;
+  left: 0;
+  height: calc(100% - 0.6rem);
+  border-radius: var(--radius-md);
+  background-color: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+  border: 1px solid var(--border-color);
+  z-index: 1;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.cp-tab-panel {
+  display: none;
+}
+
+.cp-tab-panel.active {
+  display: block;
+}
+
+/* Snappy Opening Intro Overlay (Home entry — once per session, click to skip) */
+.cp-intro-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
+  background: radial-gradient(circle at 50% 42%, #172554 0%, #090f1d 70%);
+  color: #f8fafc;
+  cursor: pointer;
+  transition: opacity 380ms cubic-bezier(0.16, 1, 0.3, 1), filter 380ms ease;
+}
+
+.cp-intro-overlay.cp-intro-exit {
+  opacity: 0;
+  filter: blur(6px);
+  pointer-events: none;
+}
+
+.cp-intro-radar {
+  position: relative;
+  width: 78px;
+  height: 78px;
+  display: grid;
+  place-items: center;
+}
+
+.cp-intro-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(96, 165, 250, 0.55);
+  animation: cpRadarPulse 1.05s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+.cp-intro-ring:nth-child(2) {
+  animation-delay: 0.35s;
+}
+
+@keyframes cpRadarPulse {
+  0% { transform: scale(0.65); opacity: 0.9; }
+  100% { transform: scale(1.75); opacity: 0; }
+}
+
+.cp-intro-wordmark {
+  font-family: var(--font-sans);
+  font-size: clamp(1.7rem, 4vw, 2.3rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  opacity: 0;
+  transform: translateY(10px);
+  animation: cpWordReveal 480ms 120ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes cpWordReveal {
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.cp-intro-sweep {
+  width: 170px;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.25);
+  overflow: hidden;
+}
+
+.cp-intro-sweep::after {
+  content: '';
+  display: block;
+  width: 60%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #60a5fa, #14b8a6, transparent);
+  animation: cpSweep 880ms ease-in-out forwards;
+}
+
+@keyframes cpSweep {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+
+.cp-intro-skip {
+  font-size: 0.74rem;
+  color: rgba(203, 213, 225, 0.72);
+  letter-spacing: 0.04em;
+}
+
+/* Reduced motion strict fallback */
+@media (prefers-reduced-motion: reduce) {
+  .cp-intro-overlay { display: none !important; }
+  .cp-ripple, .cp-click-ring { display: none !important; }
+  .hero-video { display: none !important; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

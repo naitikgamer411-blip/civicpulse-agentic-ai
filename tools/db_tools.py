@@ -1,17 +1,24 @@
 """
 SQLite Database Tools for CivicPulse.
-Auto-creates data/civicpulse.db and seeds 12 realistic municipal complaints.
-Provides CRUD, duplicate detection, citizen upvoting, ratings, and KPI queries.
+Tables:
+  - complaints  (seeded with 12 realistic records; supports private contact, user_id, photo_path, emergency_flag)
+  - users       (citizen accounts with PBKDF2-SHA256 salted password hashes)
+  - sessions    (server-side expiring Bearer tokens with idle & absolute timeout)
+  - audit_logs  (admin mutations + sanitized guardrail events — never stores raw redacted PII)
 """
 
 from __future__ import annotations
 
 import json
 import re
+import secrets
 import sqlite3
+import uuid
+from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from security.guardrails import hash_password, verify_password
 from tools.sla_tools import (
     CATEGORY_DEPT_MAP,
     DEFAULT_COORDS,
@@ -20,13 +27,18 @@ from tools.sla_tools import (
     evaluate_sla_status,
     hours_from_now_iso,
     iso_utc,
+    parse_iso,
     tokenize_location,
     utc_now,
 )
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
+UPLOADS_DIR = DATA_DIR / "uploads"
 DB_PATH = DATA_DIR / "civicpulse.db"
+
+SESSION_ABSOLUTE_HOURS = 12
+SESSION_IDLE_MINUTES = 120
 
 MONTHLY_TREND_BASE = [
     {"label": "Jul", "submitted": 42, "resolved": 36},
@@ -39,13 +51,14 @@ MONTHLY_TREND_BASE = [
 
 def _get_connection() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
 
 
 def _build_seed_complaints() -> List[Dict[str, Any]]:
-    """Return 12 realistic complaints including 2 Breached and 2 At-Risk SLA items."""
+    """Return 12 realistic seeded records within Central New Delhi (2 Breached, 2 At-Risk)."""
     return [
         {
             "id": "SCG-2026-1048",
@@ -66,7 +79,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-18),
             "updatedAt": hours_from_now_iso(-18),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": True,
             "hitlReason": "Critical 12h SLA breach requires immediate human supervisor dispatch.",
             "aiAnalysis": {
@@ -75,8 +89,9 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Stormwater & Drainage",
                 "recommendedPriority": "Critical",
-                "policyCitation": "municipal_sla_policy.md#critical-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Urgency signals ('sewage', 'school') escalated ticket to a 12-hour Critical SLA.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-18), "note": "Logged via Citizen Portal with high-impact location details.", "done": True},
@@ -105,7 +120,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-28),
             "updatedAt": hours_from_now_iso(-3),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -114,13 +130,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "Related nearby: SCG-2026-1039",
                 "recommendedDepartment": "Roads & Infrastructure",
                 "recommendedPriority": "High",
-                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Safety hazard terms ('pothole', 'dangerous') and 6 citizen upvotes prioritized this repair.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-28), "note": "Logged with road junction coordinates.", "done": True},
                 {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-27.9), "note": "Escalated to High priority (24h SLA).", "done": True},
-                {"step": "Admin Review", "date": hours_from_now_iso(-22), "note": "Assigned to R. Sharma (Zone B).", "done": True},
+                {"step": "Admin Review", "date": hours_from_now_iso(-22), "note": "Reviewed and assigned to Roads Zone B squad.", "done": True},
                 {"step": "Department Action", "date": hours_from_now_iso(-3), "note": "Cold-mix asphalt unit dispatched; lane cones placed for evening safety.", "done": False, "current": True},
                 {"step": "Resolved & Closed", "date": None, "note": "Awaiting post-patch inspection.", "done": False},
             ],
@@ -144,7 +161,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": {"score": 5, "feedback": "Resolved quickly before the weekend. Thank you!", "submittedAt": "2026-12-15T10:15:00Z"},
             "submittedAt": "2026-12-10T18:55:00Z",
             "updatedAt": "2026-12-12T16:10:00Z",
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -153,13 +171,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Street Lighting & Power",
                 "recommendedPriority": "Medium",
-                "policyCitation": "municipal_sla_policy.md#medium-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Matches electrical pole maintenance queue.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": "2026-12-10T18:55:00Z", "note": "Evening visibility issue reported.", "done": True},
                 {"step": "AI Triage & Auto-Priority", "date": "2026-12-10T18:56:00Z", "note": "Routed to Street Lighting & Power (48h SLA).", "done": True},
-                {"step": "Admin Review", "date": "2026-12-11T09:30:00Z", "note": "Assigned to A. Verma (Lighting South).", "done": True},
+                {"step": "Admin Review", "date": "2026-12-11T09:30:00Z", "note": "Assigned to Lighting South field unit.", "done": True},
                 {"step": "Department Action", "date": "2026-12-12T14:40:00Z", "note": "Faulty relay contactor replaced.", "done": True},
                 {"step": "Resolved & Closed", "date": "2026-12-12T16:10:00Z", "note": "Replaced faulty dusk-to-dawn relay contactor and verified all three poles are lit.", "done": True},
             ],
@@ -183,7 +202,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-20.5),
             "updatedAt": hours_from_now_iso(-4),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -192,13 +212,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Water Works",
                 "recommendedPriority": "High",
-                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Essential utility disruption affecting multiple households.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-20.5), "note": "Submitted with supply timing details.", "done": True},
                 {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-20.4), "note": "Classified as High priority (24h SLA).", "done": True},
-                {"step": "Admin Review", "date": hours_from_now_iso(-16), "note": "Assigned to M. Nair (Water Zone W).", "done": True},
+                {"step": "Admin Review", "date": hours_from_now_iso(-16), "note": "Assigned to Water Zone W unit.", "done": True},
                 {"step": "Department Action", "date": hours_from_now_iso(-4), "note": "Distribution valve inspection underway; temporary tanker stand-by arranged.", "done": False, "current": True},
                 {"step": "Resolved & Closed", "date": None, "note": "Awaiting morning flow verification.", "done": False},
             ],
@@ -222,7 +243,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-19),
             "updatedAt": hours_from_now_iso(-19),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -231,8 +253,9 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Stormwater & Drainage",
                 "recommendedPriority": "High",
-                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Preventive drainage clearance flagged before peak congestion.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-19), "note": "Citizen logged blockage location.", "done": True},
@@ -261,7 +284,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-10),
             "updatedAt": hours_from_now_iso(-2),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": True,
             "hitlReason": "No image evidence attached; source ambiguity requires visual verification.",
             "aiAnalysis": {
@@ -270,8 +294,9 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Stormwater & Drainage",
                 "recommendedPriority": "High",
-                "policyCitation": "municipal_sla_policy.md#hitl-rules",
+                "policyCitation": "municipal_sla_policy.md#7-human-in-the-loop-hitl-approval-rules",
                 "summary": "Location photo requested to distinguish drain overflow vs. pipe leak.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-10), "note": "Submitted without image evidence.", "done": True},
@@ -300,7 +325,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-12),
             "updatedAt": hours_from_now_iso(-12),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -309,8 +335,9 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Sanitation & Waste",
                 "recommendedPriority": "Medium",
-                "policyCitation": "municipal_sla_policy.md#medium-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Routine compactor clearance scheduled inside 48-hour SLA.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-12), "note": "Reported via Citizen Portal.", "done": True},
@@ -339,7 +366,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": {"score": 4, "feedback": "Pickup resumed properly the next morning.", "submittedAt": "2026-11-28T08:00:00Z"},
             "submittedAt": "2026-11-24T09:45:00Z",
             "updatedAt": "2026-11-26T15:00:00Z",
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -348,13 +376,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Sanitation & Waste",
                 "recommendedPriority": "Low",
-                "policyCitation": "municipal_sla_policy.md#low-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Schedule deviation report for sanitation route.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": "2026-11-24T09:45:00Z", "note": "Schedule complaint logged.", "done": True},
                 {"step": "AI Triage & Auto-Priority", "date": "2026-11-24T09:46:00Z", "note": "Routed to Sanitation & Waste (72h SLA).", "done": True},
-                {"step": "Admin Review", "date": "2026-11-25T10:15:00Z", "note": "Assigned to P. Kulkarni (Sanitation S).", "done": True},
+                {"step": "Admin Review", "date": "2026-11-25T10:15:00Z", "note": "Assigned to Sanitation South unit.", "done": True},
                 {"step": "Department Action", "date": "2026-11-26T08:30:00Z", "note": "Route schedule corrected and audited.", "done": True},
                 {"step": "Resolved & Closed", "date": "2026-11-26T15:00:00Z", "note": "Route supervisor updated driver checklist and confirmed daily 7:30 AM pickup.", "done": True},
             ],
@@ -378,7 +407,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-14),
             "updatedAt": hours_from_now_iso(-14),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -387,8 +417,9 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Municipal Operations",
                 "recommendedPriority": "Low",
-                "policyCitation": "municipal_sla_policy.md#low-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "General civic signage upkeep; no immediate safety obstruction.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-14), "note": "Logged for general maintenance.", "done": True},
@@ -417,7 +448,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": None,
             "submittedAt": hours_from_now_iso(-26),
             "updatedAt": hours_from_now_iso(-8),
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -426,8 +458,9 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "Related nearby: SCG-2026-1047",
                 "recommendedDepartment": "Roads & Infrastructure",
                 "recommendedPriority": "Low",
-                "policyCitation": "municipal_sla_policy.md#duplicate-policy",
+                "policyCitation": "municipal_sla_policy.md#5-duplicate-detection-community-upvote-escalation",
                 "summary": "Preventive resurfacing recommended alongside nearby pothole repair.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": hours_from_now_iso(-26), "note": "Submitted with location notes.", "done": True},
@@ -456,7 +489,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": {"score": 5, "feedback": "Saved a lot of wasted water—great response time.", "submittedAt": "2026-11-14T11:20:00Z"},
             "submittedAt": "2026-11-12T07:50:00Z",
             "updatedAt": "2026-11-13T06:40:00Z",
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -465,13 +499,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Water Works",
                 "recommendedPriority": "High",
-                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Active leakage indicator prioritized for water conservation.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": "2026-11-12T07:50:00Z", "note": "Reported early morning.", "done": True},
                 {"step": "AI Triage & Auto-Priority", "date": "2026-11-12T07:51:00Z", "note": "High priority leak alert (24h SLA).", "done": True},
-                {"step": "Admin Review", "date": "2026-11-12T10:10:00Z", "note": "Assigned to K. Mehta (Pipeline Crew).", "done": True},
+                {"step": "Admin Review", "date": "2026-11-12T10:10:00Z", "note": "Assigned to Pipeline Crew unit.", "done": True},
                 {"step": "Department Action", "date": "2026-11-12T22:25:00Z", "note": "Joint gasket collar replaced.", "done": True},
                 {"step": "Resolved & Closed", "date": "2026-11-13T06:40:00Z", "note": "Excavated curb joint, replaced gasket collar, and restored pressure test.", "done": True},
             ],
@@ -495,7 +530,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "rating": {"score": 4, "feedback": "Fixed cleanly; cycle path feels safer now.", "submittedAt": "2026-10-23T09:10:00Z"},
             "submittedAt": "2026-10-19T19:15:00Z",
             "updatedAt": "2026-10-21T15:50:00Z",
-            "evidenceDataUrl": None,
+            "photoPath": None,
+            "emergencyFlag": False,
             "hitlRequired": False,
             "hitlReason": "",
             "aiAnalysis": {
@@ -504,13 +540,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
                 "duplicateStatus": "No duplicate found",
                 "recommendedDepartment": "Street Lighting & Power",
                 "recommendedPriority": "Low",
-                "policyCitation": "municipal_sla_policy.md#low-tier",
+                "policyCitation": "municipal_sla_policy.md#2-sla-priority-tiers-response-deadlines",
                 "summary": "Intermittent driver fault on single fixture.",
+                "mode": "seeded",
             },
             "timeline": [
                 {"step": "Complaint Registered", "date": "2026-10-19T19:15:00Z", "note": "Pole number supplied.", "done": True},
                 {"step": "AI Triage & Auto-Priority", "date": "2026-10-19T19:16:00Z", "note": "Assigned to lighting team (72h SLA).", "done": True},
-                {"step": "Admin Review", "date": "2026-10-20T09:05:00Z", "note": "Assigned to A. Verma (Lighting South).", "done": True},
+                {"step": "Admin Review", "date": "2026-10-20T09:05:00Z", "note": "Assigned to Lighting South field unit.", "done": True},
                 {"step": "Department Action", "date": "2026-10-21T11:40:00Z", "note": "LED driver module replaced.", "done": True},
                 {"step": "Resolved & Closed", "date": "2026-10-21T15:50:00Z", "note": "Swapped LED driver module on Pole #14 and tested overnight cycle.", "done": True},
             ],
@@ -518,95 +555,14 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
     ]
 
 
-def _insert_record(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None:
-    rating = rec.get("rating") or {}
-    coords = rec.get("coords") or DEFAULT_COORDS
-    conn.execute(
-        """
-        INSERT INTO complaints (
-            id, title, category, description, location, landmark,
-            lng, lat, department, priority, sla_hours, sla_deadline,
-            status, upvotes, assigned_officer, resolution_note,
-            rating_score, rating_feedback, rating_submitted_at,
-            submitted_at, updated_at, evidence_data_url,
-            ai_analysis_json, timeline_json, agent_trace_json,
-            hitl_required, hitl_reason
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            rec["id"],
-            rec["title"],
-            rec["category"],
-            rec["description"],
-            rec["location"],
-            rec.get("landmark", ""),
-            float(coords[0]),
-            float(coords[1]),
-            rec["department"],
-            rec["priority"],
-            int(rec.get("slaHours", 48)),
-            rec.get("slaDeadline"),
-            rec["status"],
-            int(rec.get("upvotes", 1)),
-            rec.get("assignedOfficer", ""),
-            rec.get("resolutionNote", ""),
-            rating.get("score") if rating else None,
-            rating.get("feedback") if rating else None,
-            rating.get("submittedAt") if rating else None,
-            rec["submittedAt"],
-            rec["updatedAt"],
-            rec.get("evidenceDataUrl"),
-            json.dumps(rec.get("aiAnalysis") or {}),
-            json.dumps(rec.get("timeline") or []),
-            json.dumps(rec.get("agentTrace") or []),
-            1 if rec.get("hitlRequired") else 0,
-            rec.get("hitlReason", ""),
-        ),
-    )
-
-
-def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
-    rating = None
-    if row["rating_score"] is not None:
-        rating = {
-            "score": int(row["rating_score"]),
-            "feedback": row["rating_feedback"] or "",
-            "submittedAt": row["rating_submitted_at"],
-        }
-
-    sla_info = evaluate_sla_status(row["status"], row["sla_deadline"])
-
-    return {
-        "id": row["id"],
-        "title": row["title"],
-        "category": row["category"],
-        "description": row["description"],
-        "location": row["location"],
-        "landmark": row["landmark"] or "",
-        "coords": [row["lng"], row["lat"]],
-        "department": row["department"],
-        "priority": row["priority"],
-        "slaHours": row["sla_hours"],
-        "slaDeadline": row["sla_deadline"],
-        "sla": sla_info,
-        "status": row["status"],
-        "upvotes": row["upvotes"],
-        "assignedOfficer": row["assigned_officer"] or "",
-        "resolutionNote": row["resolution_note"] or "",
-        "rating": rating,
-        "submittedAt": row["submitted_at"],
-        "updatedAt": row["updated_at"],
-        "evidenceDataUrl": row["evidence_data_url"],
-        "aiAnalysis": json.loads(row["ai_analysis_json"] or "{}"),
-        "timeline": json.loads(row["timeline_json"] or "[]"),
-        "agentTrace": json.loads(row["agent_trace_json"] or "[]"),
-        "hitlRequired": bool(row["hitl_required"]),
-        "hitlReason": row["hitl_reason"] or "",
-    }
+def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
 
 
 def init_db() -> None:
-    """Create SQLite schema and pre-seed 12 complaints if empty."""
+    """Create/migrate all tables and seed 12 complaints if empty."""
     with _get_connection() as conn:
         conn.execute(
             """
@@ -637,29 +593,482 @@ def init_db() -> None:
                 timeline_json TEXT DEFAULT '[]',
                 agent_trace_json TEXT DEFAULT '[]',
                 hitl_required INTEGER DEFAULT 0,
-                hitl_reason TEXT DEFAULT ''
+                hitl_reason TEXT DEFAULT '',
+                user_id TEXT,
+                contact_private TEXT DEFAULT '',
+                photo_path TEXT,
+                emergency_flag INTEGER DEFAULT 0
             )
             """
         )
+        # Safe migrations for pre-existing databases
+        _ensure_column(conn, "complaints", "user_id", "TEXT")
+        _ensure_column(conn, "complaints", "contact_private", "TEXT DEFAULT ''")
+        _ensure_column(conn, "complaints", "photo_path", "TEXT")
+        _ensure_column(conn, "complaints", "emergency_flag", "INTEGER DEFAULT 0")
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                full_name TEXT NOT NULL,
+                email TEXT NOT NULL UNIQUE,
+                phone_optional TEXT DEFAULT '',
+                ward_area TEXT DEFAULT '',
+                password_hash TEXT NOT NULL,
+                salt TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'citizen',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS sessions (
+                token TEXT PRIMARY KEY,
+                user_id TEXT,
+                email TEXT NOT NULL,
+                role TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                last_seen_at TEXT NOT NULL
+            )
+            """
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                created_at TEXT NOT NULL,
+                actor_email TEXT NOT NULL,
+                action TEXT NOT NULL,
+                target_id TEXT DEFAULT '',
+                old_value TEXT DEFAULT '',
+                new_value TEXT DEFAULT '',
+                event_type TEXT DEFAULT 'admin_action',
+                route TEXT DEFAULT '',
+                action_taken TEXT DEFAULT ''
+            )
+            """
+        )
+
         count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
         if count == 0:
             for rec in _build_seed_complaints():
-                _insert_record(conn, rec)
+                _insert_complaint_row(conn, rec)
         conn.commit()
 
 
-def reset_seed_data() -> List[Dict[str, Any]]:
-    """Clear all rows and restore the 12 default complaints."""
+def _insert_complaint_row(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None:
+    rating = rec.get("rating") or {}
+    coords = rec.get("coords") or DEFAULT_COORDS
+    conn.execute(
+        """
+        INSERT INTO complaints (
+            id, title, category, description, location, landmark,
+            lng, lat, department, priority, sla_hours, sla_deadline,
+            status, upvotes, assigned_officer, resolution_note,
+            rating_score, rating_feedback, rating_submitted_at,
+            submitted_at, updated_at, evidence_data_url,
+            ai_analysis_json, timeline_json, agent_trace_json,
+            hitl_required, hitl_reason,
+            user_id, contact_private, photo_path, emergency_flag
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            rec["id"],
+            rec["title"],
+            rec["category"],
+            rec["description"],
+            rec["location"],
+            rec.get("landmark", ""),
+            float(coords[0]),
+            float(coords[1]),
+            rec["department"],
+            rec["priority"],
+            int(rec.get("slaHours", 48)),
+            rec.get("slaDeadline"),
+            rec["status"],
+            int(rec.get("upvotes", 1)),
+            rec.get("assignedOfficer", ""),
+            rec.get("resolutionNote", ""),
+            rating.get("score") if rating else None,
+            rating.get("feedback") if rating else None,
+            rating.get("submittedAt") if rating else None,
+            rec["submittedAt"],
+            rec["updatedAt"],
+            None,  # Keep raw base64 out of DB when photo_path is used
+            json.dumps(rec.get("aiAnalysis") or {}),
+            json.dumps(rec.get("timeline") or []),
+            json.dumps(rec.get("agentTrace") or []),
+            1 if rec.get("hitlRequired") else 0,
+            rec.get("hitlReason", ""),
+            rec.get("userId"),
+            rec.get("contactPrivate", ""),
+            rec.get("photoPath"),
+            1 if rec.get("emergencyFlag") else 0,
+        ),
+    )
+
+
+def _row_to_internal(row: sqlite3.Row) -> Dict[str, Any]:
+    rating = None
+    if row["rating_score"] is not None:
+        rating = {
+            "score": int(row["rating_score"]),
+            "feedback": row["rating_feedback"] or "",
+            "submittedAt": row["rating_submitted_at"],
+        }
+    sla_info = evaluate_sla_status(row["status"], row["sla_deadline"])
+    photo_name = row["photo_path"]
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "category": row["category"],
+        "description": row["description"],
+        "location": row["location"],
+        "landmark": row["landmark"] or "",
+        "coords": [row["lng"], row["lat"]],
+        "department": row["department"],
+        "priority": row["priority"],
+        "slaHours": row["sla_hours"],
+        "slaDeadline": row["sla_deadline"],
+        "sla": sla_info,
+        "status": row["status"],
+        "upvotes": row["upvotes"],
+        "assignedOfficer": row["assigned_officer"] or "",
+        "resolutionNote": row["resolution_note"] or "",
+        "rating": rating,
+        "submittedAt": row["submitted_at"],
+        "updatedAt": row["updated_at"],
+        "aiAnalysis": json.loads(row["ai_analysis_json"] or "{}"),
+        "timeline": json.loads(row["timeline_json"] or "[]"),
+        "agentTrace": json.loads(row["agent_trace_json"] or "[]"),
+        "hitlRequired": bool(row["hitl_required"]),
+        "hitlReason": row["hitl_reason"] or "",
+        "userId": row["user_id"],
+        "contactPrivate": row["contact_private"] or "",
+        "photoPath": photo_name,
+        "photoUrl": f"/api/uploads/{photo_name}" if photo_name else None,
+        "hasPhoto": bool(photo_name),
+        "emergencyFlag": bool(row["emergency_flag"]),
+    }
+
+
+def serialize_public_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
+    """Explicit public-safe allowlist: ZERO user_id, email, phone, photoPath, or officer personal names."""
+    return {
+        "id": c["id"],
+        "title": c["title"],
+        "category": c["category"],
+        "description": c["description"],
+        "location": c["location"],
+        "landmark": c["landmark"],
+        "coords": c["coords"],
+        "department": c["department"],
+        "priority": c["priority"],
+        "slaHours": c["slaHours"],
+        "slaDeadline": c["slaDeadline"],
+        "sla": c["sla"],
+        "status": c["status"],
+        "upvotes": c["upvotes"],
+        "assignedUnit": "Assigned Field Unit" if c["assignedOfficer"] else "Pending assignment",
+        "resolutionNote": c["resolutionNote"],
+        "rating": {"score": c["rating"]["score"], "submittedAt": c["rating"]["submittedAt"]} if c.get("rating") else None,
+        "submittedAt": c["submittedAt"],
+        "updatedAt": c["updatedAt"],
+        "hasPhoto": bool(c.get("photoPath")),
+        "emergencyFlag": bool(c.get("emergencyFlag")),
+        "hitlRequired": bool(c.get("hitlRequired")),
+        "timeline": c["timeline"],
+    }
+
+
+def serialize_admin_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
+    """Authenticated Admin view (excludes raw private contact secrets; includes photoUrl & trace)."""
+    return {
+        "id": c["id"],
+        "title": c["title"],
+        "category": c["category"],
+        "description": c["description"],
+        "location": c["location"],
+        "landmark": c["landmark"],
+        "coords": c["coords"],
+        "department": c["department"],
+        "priority": c["priority"],
+        "slaHours": c["slaHours"],
+        "slaDeadline": c["slaDeadline"],
+        "sla": c["sla"],
+        "status": c["status"],
+        "upvotes": c["upvotes"],
+        "assignedOfficer": c["assignedOfficer"],
+        "resolutionNote": c["resolutionNote"],
+        "rating": c["rating"],
+        "submittedAt": c["submittedAt"],
+        "updatedAt": c["updatedAt"],
+        "hasPhoto": bool(c.get("photoPath")),
+        "photoUrl": c.get("photoUrl"),
+        "emergencyFlag": bool(c.get("emergencyFlag")),
+        "aiAnalysis": c["aiAnalysis"],
+        "timeline": c["timeline"],
+        "agentTrace": c["agentTrace"],
+        "hitlRequired": bool(c.get("hitlRequired")),
+        "hitlReason": c["hitlReason"],
+        "hasContactOnFile": bool(c.get("contactPrivate")),
+    }
+
+
+def serialize_owner_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
+    """Authenticated Citizen owner view (sees own photoUrl, rating feedback & timeline)."""
+    return {
+        "id": c["id"],
+        "title": c["title"],
+        "category": c["category"],
+        "description": c["description"],
+        "location": c["location"],
+        "landmark": c["landmark"],
+        "coords": c["coords"],
+        "department": c["department"],
+        "priority": c["priority"],
+        "slaHours": c["slaHours"],
+        "slaDeadline": c["slaDeadline"],
+        "sla": c["sla"],
+        "status": c["status"],
+        "upvotes": c["upvotes"],
+        "assignedUnit": "Assigned Field Unit" if c["assignedOfficer"] else "Pending assignment",
+        "resolutionNote": c["resolutionNote"],
+        "rating": c["rating"],
+        "submittedAt": c["submittedAt"],
+        "updatedAt": c["updatedAt"],
+        "hasPhoto": bool(c.get("photoPath")),
+        "photoUrl": c.get("photoUrl"),
+        "emergencyFlag": bool(c.get("emergencyFlag")),
+        "timeline": c["timeline"],
+        "aiSummary": (c.get("aiAnalysis") or {}).get("summary", ""),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Audit Logs & Sanitized Guardrail Events
+# ---------------------------------------------------------------------------
+def log_audit_event(
+    actor_email: str,
+    action: str,
+    target_id: str = "",
+    old_value: str = "",
+    new_value: str = "",
+    event_type: str = "admin_action",
+    route: str = "",
+    action_taken: str = "",
+) -> None:
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO audit_logs (created_at, actor_email, action, target_id, old_value, new_value, event_type, route, action_taken)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                iso_utc(utc_now()),
+                (actor_email or "system")[:120],
+                action[:120],
+                (target_id or "")[:80],
+                str(old_value or "")[:300],
+                str(new_value or "")[:300],
+                event_type[:60],
+                route[:120],
+                action_taken[:160],
+            ),
+        )
+        conn.commit()
+
+
+def get_audit_logs(limit: int = 200) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM audit_logs ORDER BY id DESC LIMIT ?", (min(500, max(1, limit)),)
+        ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "createdAt": r["created_at"],
+            "actorEmail": r["actor_email"],
+            "action": r["action"],
+            "targetId": r["target_id"],
+            "oldValue": r["old_value"],
+            "newValue": r["new_value"],
+            "eventType": r["event_type"],
+            "route": r["route"],
+            "actionTaken": r["action_taken"],
+        }
+        for r in rows
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Users & Server-Side Sessions
+# ---------------------------------------------------------------------------
+def create_citizen_user(full_name: str, email: str, password: str, phone_optional: str = "", ward_area: str = "") -> Optional[Dict[str, Any]]:
+    clean_email = (email or "").strip().lower()
+    pw_hash, salt = hash_password(password)
+    uid = f"usr_{uuid.uuid4().hex[:12]}"
+    now_iso = iso_utc(utc_now())
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, full_name, email, phone_optional, ward_area, password_hash, salt, role, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, 'citizen', ?)
+                """,
+                (uid, full_name.strip()[:120], clean_email, (phone_optional or "").strip()[:30], (ward_area or "").strip()[:120], pw_hash, salt, now_iso),
+            )
+            conn.commit()
+    except sqlite3.IntegrityError:
+        return None
+    return get_user_by_id(uid)
+
+
+def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT id, full_name, email, phone_optional, ward_area, role, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    if not row:
+        return None
+    return {
+        "id": row["id"],
+        "fullName": row["full_name"],
+        "email": row["email"],
+        "phoneOptional": row["phone_optional"] or "",
+        "wardArea": row["ward_area"] or "",
+        "role": row["role"],
+        "createdAt": row["created_at"],
+    }
+
+
+def authenticate_citizen(email: str, password: str) -> Optional[Dict[str, Any]]:
+    clean_email = (email or "").strip().lower()
+    with _get_connection() as conn:
+        row = conn.execute("SELECT * FROM users WHERE email = ?", (clean_email,)).fetchone()
+    if not row:
+        return None
+    if not verify_password(password, row["password_hash"], row["salt"]):
+        return None
+    return get_user_by_id(row["id"])
+
+
+def create_session(email: str, role: str, user_id: Optional[str] = None) -> Dict[str, Any]:
+    token = secrets.token_urlsafe(32)
+    now = utc_now()
+    expires = now + timedelta(hours=SESSION_ABSOLUTE_HOURS)
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO sessions (token, user_id, email, role, created_at, expires_at, last_seen_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (token, user_id, email.lower(), role, iso_utc(now), iso_utc(expires), iso_utc(now)),
+        )
+        conn.commit()
+    return {"token": token, "expiresAt": iso_utc(expires), "role": role, "email": email.lower()}
+
+
+def validate_session(token: str, required_role: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    if not token or len(token) < 16:
+        return None
+    with _get_connection() as conn:
+        row = conn.execute("SELECT * FROM sessions WHERE token = ?", (token,)).fetchone()
+        if not row:
+            return None
+        now = utc_now()
+        exp = parse_iso(row["expires_at"])
+        seen = parse_iso(row["last_seen_at"])
+        if not exp or now > exp or (seen and (now - seen).total_seconds() > SESSION_IDLE_MINUTES * 60):
+            conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+            conn.commit()
+            return None
+        if required_role and row["role"] != required_role:
+            return None
+        conn.execute("UPDATE sessions SET last_seen_at = ? WHERE token = ?", (iso_utc(now), token))
+        conn.commit()
+        return {
+            "token": row["token"],
+            "userId": row["user_id"],
+            "email": row["email"],
+            "role": row["role"],
+            "expiresAt": row["expires_at"],
+        }
+
+
+def delete_session(token: str) -> None:
+    if not token:
+        return
+    with _get_connection() as conn:
+        conn.execute("DELETE FROM sessions WHERE token = ?", (token,))
+        conn.commit()
+
+
+def get_complaints_by_user(user_id: str) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM complaints WHERE user_id = ? ORDER BY submitted_at DESC",
+            (user_id,),
+        ).fetchall()
+    return [serialize_owner_complaint(_row_to_internal(r)) for r in rows]
+
+
+def export_user_data(user_id: str) -> Optional[Dict[str, Any]]:
+    user = get_user_by_id(user_id)
+    if not user:
+        return None
+    return {
+        "exportedAt": iso_utc(utc_now()),
+        "platform": "CivicPulse",
+        "profile": user,
+        "complaints": get_complaints_by_user(user_id),
+    }
+
+
+def delete_user_account(user_id: str) -> bool:
+    """Delete citizen account & sessions, and detach personal fields from complaints."""
+    with _get_connection() as conn:
+        cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        if cur.rowcount == 0:
+            return False
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+        conn.execute(
+            "UPDATE complaints SET user_id = NULL, contact_private = '' WHERE user_id = ?",
+            (user_id,),
+        )
+        conn.commit()
+    return True
+
+
+# ---------------------------------------------------------------------------
+# Complaints CRUD
+# ---------------------------------------------------------------------------
+def reset_seed_data(actor_email: str = "system") -> List[Dict[str, Any]]:
     with _get_connection() as conn:
         conn.execute("DELETE FROM complaints")
         for rec in _build_seed_complaints():
-            _insert_record(conn, rec)
+            _insert_complaint_row(conn, rec)
         conn.commit()
-    return get_all_complaints()
+    log_audit_event(
+        actor_email=actor_email,
+        action="dataset_reset",
+        target_id="complaints",
+        old_value="all_records",
+        new_value="12_seeded_records",
+        event_type="admin_action",
+        route="/api/admin/reset",
+        action_taken="restored_seed_dataset",
+    )
+    return get_all_complaints_internal()
 
 
 def get_next_complaint_id() -> str:
-    """Generate the next sequential SCG-2026-XXXX complaint ID."""
     with _get_connection() as conn:
         rows = conn.execute("SELECT id FROM complaints").fetchall()
     max_num = 1048
@@ -670,31 +1079,27 @@ def get_next_complaint_id() -> str:
     return f"SCG-2026-{max_num + 1}"
 
 
-def get_all_complaints() -> List[Dict[str, Any]]:
-    """Fetch all complaints sorted newest-first."""
+def get_all_complaints_internal() -> List[Dict[str, Any]]:
     with _get_connection() as conn:
         rows = conn.execute("SELECT * FROM complaints ORDER BY submitted_at DESC").fetchall()
-    return [_row_to_dict(r) for r in rows]
+    return [_row_to_internal(r) for r in rows]
 
 
-def get_complaint_by_id(complaint_id: str) -> Optional[Dict[str, Any]]:
-    """Look up a single complaint record case-insensitively."""
+def get_complaint_internal(complaint_id: str) -> Optional[Dict[str, Any]]:
     target = (complaint_id or "").strip().upper()
     if not target:
         return None
     with _get_connection() as conn:
         row = conn.execute("SELECT * FROM complaints WHERE UPPER(id) = ?", (target,)).fetchone()
-    return _row_to_dict(row) if row else None
+    return _row_to_internal(row) if row else None
 
 
 def find_duplicate_complaints(category: str, location: str, limit: int = 3) -> List[Dict[str, Any]]:
-    """Search open SQLite complaints sharing category and overlapping location tokens."""
     if not category or not location:
         return []
     tokens = tokenize_location(location)
     if not tokens:
         return []
-
     with _get_connection() as conn:
         rows = conn.execute(
             "SELECT * FROM complaints WHERE category = ? AND status != 'Resolved' ORDER BY upvotes DESC, submitted_at DESC",
@@ -707,42 +1112,39 @@ def find_duplicate_complaints(category: str, location: str, limit: int = 3) -> L
         row_tokens = set(tokenize_location(haystack))
         overlap = sum(1 for tok in tokens if tok in row_tokens)
         if overlap > 0:
-            matches.append((overlap, _row_to_dict(row)))
-
+            matches.append((overlap, serialize_public_complaint(_row_to_internal(row))))
     matches.sort(key=lambda pair: (pair[0], pair[1]["upvotes"]), reverse=True)
     return [m[1] for m in matches[:limit]]
 
 
 def create_complaint(record: Dict[str, Any]) -> Dict[str, Any]:
-    """Persist a newly created (orchestrator-processed) complaint in SQLite."""
     with _get_connection() as conn:
-        _insert_record(conn, record)
+        _insert_complaint_row(conn, record)
         conn.commit()
-    return get_complaint_by_id(record["id"]) or record
+    return get_complaint_internal(record["id"]) or record
 
 
 def update_complaint(
     complaint_id: str,
     status: Optional[str] = None,
+    department: Optional[str] = None,
     assigned_officer: Optional[str] = None,
     resolution_note: Optional[str] = None,
     timeline_note: Optional[str] = None,
     hitl_required: Optional[bool] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Update complaint status, officer assignment, resolution note, and timeline."""
-    existing = get_complaint_by_id(complaint_id)
+    existing = get_complaint_internal(complaint_id)
     if not existing:
         return None
 
     new_status = status or existing["status"]
+    new_dept = department or existing["department"]
     new_officer = assigned_officer if assigned_officer is not None else existing["assignedOfficer"]
     new_note = resolution_note if resolution_note is not None else existing["resolutionNote"]
     new_hitl = hitl_required if hitl_required is not None else existing["hitlRequired"]
     now_iso = iso_utc(utc_now())
 
-    officer_suffix = f" Officer: {new_officer}." if new_officer else ""
     combined_note = " — ".join(p for p in [timeline_note, new_note] if p)
-
     timeline = list(existing["timeline"])
     if status:
         for i, step in enumerate(timeline):
@@ -763,12 +1165,12 @@ def update_complaint(
                     step["current"] = False
                     step["date"] = step.get("date") or now_iso
                     if i == 2:
-                        step["note"] = f"Reviewed and dispatched.{officer_suffix}"
+                        step["note"] = "Reviewed and authorized for field unit dispatch."
                 elif i == 3:
                     step["done"] = False
                     step["current"] = True
                     step["date"] = now_iso
-                    step["note"] = combined_note or f"Work in progress.{officer_suffix}"
+                    step["note"] = combined_note or "Field unit work in progress."
                 else:
                     step["done"] = False
                     step["current"] = False
@@ -778,14 +1180,15 @@ def update_complaint(
                 step["date"] = step.get("date") or now_iso
                 if i == 4:
                     step["note"] = new_note or timeline_note or "Resolved and closed."
-                elif i == 2 and new_officer:
-                    step["note"] = f"Assigned to {new_officer}."
+                elif i == 2:
+                    step["note"] = "Assigned to municipal field unit."
 
     with _get_connection() as conn:
         conn.execute(
             """
             UPDATE complaints
                SET status = ?,
+                   department = ?,
                    assigned_officer = ?,
                    resolution_note = ?,
                    hitl_required = ?,
@@ -793,27 +1196,16 @@ def update_complaint(
                    updated_at = ?
              WHERE id = ?
             """,
-            (
-                new_status,
-                new_officer,
-                new_note,
-                1 if new_hitl else 0,
-                json.dumps(timeline),
-                now_iso,
-                existing["id"],
-            ),
+            (new_status, new_dept, new_officer, new_note, 1 if new_hitl else 0, json.dumps(timeline), now_iso, existing["id"]),
         )
         conn.commit()
-
-    return get_complaint_by_id(existing["id"])
+    return get_complaint_internal(existing["id"])
 
 
 def upvote_complaint(complaint_id: str) -> Optional[Dict[str, Any]]:
-    """Increment citizen upvotes and auto-escalate priority when threshold (5+) is met."""
-    existing = get_complaint_by_id(complaint_id)
+    existing = get_complaint_internal(complaint_id)
     if not existing:
         return None
-
     new_upvotes = int(existing["upvotes"]) + 1
     new_prio, escalated = escalate_priority_on_upvote(existing["priority"], new_upvotes, existing["status"])
     new_sla_hours = existing["slaHours"]
@@ -833,69 +1225,45 @@ def upvote_complaint(complaint_id: str) -> Optional[Dict[str, Any]]:
         conn.execute(
             """
             UPDATE complaints
-               SET upvotes = ?,
-                   priority = ?,
-                   sla_hours = ?,
-                   sla_deadline = ?,
-                   ai_analysis_json = ?,
-                   timeline_json = ?,
-                   updated_at = ?
+               SET upvotes = ?, priority = ?, sla_hours = ?, sla_deadline = ?,
+                   ai_analysis_json = ?, timeline_json = ?, updated_at = ?
              WHERE id = ?
             """,
-            (
-                new_upvotes,
-                new_prio,
-                new_sla_hours,
-                new_deadline,
-                json.dumps(ai_analysis),
-                json.dumps(timeline),
-                now_iso,
-                existing["id"],
-            ),
+            (new_upvotes, new_prio, new_sla_hours, new_deadline, json.dumps(ai_analysis), json.dumps(timeline), now_iso, existing["id"]),
         )
         conn.commit()
-
-    return {
-        "complaint": get_complaint_by_id(existing["id"]),
-        "escalated": escalated,
-    }
+    return {"complaint": serialize_public_complaint(get_complaint_internal(existing["id"])), "escalated": escalated}
 
 
 def submit_rating(complaint_id: str, score: int, feedback: str = "") -> Optional[Dict[str, Any]]:
-    """Save a 1-5 star citizen satisfaction rating for a resolved ticket."""
-    existing = get_complaint_by_id(complaint_id)
+    existing = get_complaint_internal(complaint_id)
     if not existing:
         return None
-
     clean_score = max(1, min(5, int(score)))
     now_iso = iso_utc(utc_now())
     with _get_connection() as conn:
         conn.execute(
-            """
-            UPDATE complaints
-               SET rating_score = ?,
-                   rating_feedback = ?,
-                   rating_submitted_at = ?,
-                   updated_at = ?
-             WHERE id = ?
-            """,
-            (clean_score, (feedback or "").strip(), now_iso, now_iso, existing["id"]),
+            "UPDATE complaints SET rating_score = ?, rating_feedback = ?, rating_submitted_at = ?, updated_at = ? WHERE id = ?",
+            (clean_score, (feedback or "").strip()[:500], now_iso, now_iso, existing["id"]),
         )
         conn.commit()
-
-    return get_complaint_by_id(existing["id"])
+    return serialize_public_complaint(get_complaint_internal(existing["id"]))
 
 
 def get_dashboard_stats() -> Dict[str, Any]:
-    """Compute real-time KPI statistics across SQLite complaints."""
-    items = get_all_complaints()
+    items = get_all_complaints_internal()
     total = len(items)
     breached = sum(1 for c in items if c["sla"]["key"] == "breached")
     at_risk = sum(1 for c in items if c["sla"]["key"] == "at-risk")
     sla_compliance = round(((total - breached) / total) * 100) if total > 0 else 100
-
     rated = [c["rating"]["score"] for c in items if c.get("rating")]
     avg_rating = round(sum(rated) / len(rated), 1) if rated else None
+
+    dept_counts = {d: 0 for d in sorted(set(CATEGORY_DEPT_MAP.values()))}
+    cat_counts: Dict[str, int] = {}
+    for c in items:
+        dept_counts[c["department"]] = dept_counts.get(c["department"], 0) + 1
+        cat_counts[c["category"]] = cat_counts.get(c["category"], 0) + 1
 
     return {
         "total": total,
@@ -904,12 +1272,15 @@ def get_dashboard_stats() -> Dict[str, Any]:
         "resolved": sum(1 for c in items if c["status"] == "Resolved"),
         "exactPending": sum(1 for c in items if c["status"] == "Pending"),
         "infoRequested": sum(1 for c in items if c["status"] == "Info Requested"),
+        "criticalOpen": sum(1 for c in items if c["priority"] == "Critical" and c["status"] != "Resolved"),
         "breachedCount": breached,
         "atRiskCount": at_risk,
         "slaCompliance": sla_compliance,
         "avgRating": avg_rating,
         "ratingCount": len(rated),
         "hitlCount": sum(1 for c in items if c.get("hitlRequired") and c["status"] != "Resolved"),
+        "departmentCounts": dept_counts,
+        "categoryCounts": cat_counts,
         "monthlyTrendBase": MONTHLY_TREND_BASE,
-        "departments": sorted(set(CATEGORY_DEPT_MAP.values())),
+        "serverTimeUtc": iso_utc(utc_now()),
     }

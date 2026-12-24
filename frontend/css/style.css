@@ -3521,3 +3521,350 @@ body.density-compact .data-table th {
   margin-top: 2px;
   line-height: 1.45;
 }
+
+/* Two-Way Location Pin Picker Map (complaint.html) */
+.picker-map-shell {
+  margin-top: var(--space-2);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  background-color: var(--bg-surface-alt);
+}
+
+#locationPickerMap {
+  width: 100%;
+  height: 255px;
+}
+
+.picker-map-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.5rem 0.8rem;
+  font-size: 0.77rem;
+  color: var(--text-secondary);
+  background-color: var(--bg-surface);
+  border-top: 1px solid var(--border-color);
+}
+
+.coord-readout {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-primary);
+}
+
+.coord-source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.14rem 0.5rem;
+  border-radius: var(--radius-full);
+  font-size: 0.7rem;
+  font-weight: 700;
+  background-color: var(--bg-surface-alt);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-color);
+}
+
+.coord-source-pill.exact {
+  background-color: var(--status-resolved-bg);
+  color: var(--status-resolved-text);
+  border-color: var(--status-resolved-border);
+}
+
+.coord-source-pill.fallback {
+  background-color: var(--status-pending-bg);
+  color: var(--status-pending-text);
+  border-color: var(--status-pending-border);
+}
+
+/* Assistant Live Mode Badges & Error Notices */
+.assistant-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  margin-top: 0.35rem;
+}
+
+.assistant-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  padding: 0.12rem 0.48rem;
+  border-radius: var(--radius-full);
+  font-size: 0.68rem;
+  font-weight: 700;
+  font-family: var(--font-mono);
+  letter-spacing: 0.01em;
+}
+
+.assistant-mode-badge.live {
+  background-color: var(--status-resolved-bg);
+  color: var(--status-resolved-text);
+  border: 1px solid var(--status-resolved-border);
+}
+
+.assistant-mode-badge.fallback {
+  background-color: var(--status-pending-bg);
+  color: var(--status-pending-text);
+  border: 1px solid var(--status-pending-border);
+}
+
+.assistant-mode-badge.error {
+  background-color: var(--status-info-bg);
+  color: var(--status-info-text);
+  border: 1px solid var(--status-info-border);
+}
+
+.chat-bubble.is-error {
+  background-color: var(--status-info-bg) !important;
+  border-color: var(--status-info-border) !important;
+  color: var(--status-info-text) !important;
+}
+
+.chat-bubble code {
+  font-family: var(--font-mono);
+  font-size: 0.84em;
+  padding: 0.08rem 0.32rem;
+  border-radius: 4px;
+  background-color: var(--bg-code);
+  color: var(--accent-text);
+}
+
+/* Admin Live Operations Map */
+.admin-map-stage {
+  position: relative;
+  height: 490px;
+  width: 100%;
+  background-color: var(--bg-surface-alt);
+}
+
+#adminLiveMap {
+  width: 100%;
+  height: 100%;
+}
+
+@media (max-width: 640px) {
+  #locationPickerMap {
+    height: 220px;
+  }
+  .admin-map-stage {
+    height: 360px;
+  }
+}
+
+/* --------------------------------------------------------------------------
+   21. Privacy Shield, Emergency 112, Consent, Audit Log & Profile Styles
+   -------------------------------------------------------------------------- */
+.hero-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.emergency-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.72rem 1rem;
+  border-radius: var(--radius-md);
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  margin-bottom: var(--space-4);
+}
+
+[data-theme="dark"] .emergency-bar {
+  background-color: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.4);
+  color: #fecaca;
+}
+
+.privacy-shield-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.3rem 0.72rem;
+  border-radius: var(--radius-full);
+  font-size: 0.75rem;
+  font-weight: 700;
+  background-color: var(--status-resolved-bg);
+  color: var(--status-resolved-text);
+  border: 1px solid var(--status-resolved-border);
+  white-space: nowrap;
+}
+
+.consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  background-color: var(--bg-page);
+  border: 1px solid var(--border-color);
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.consent-row input[type="checkbox"] {
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+  flex-shrink: 0;
+}
+
+.category-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  gap: var(--space-4);
+}
+
+.category-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: var(--space-5);
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  color: var(--text-primary);
+  text-decoration: none;
+  box-shadow: var(--shadow-xs);
+}
+
+.category-card:hover {
+  border-color: var(--accent-border);
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+  color: var(--text-primary);
+}
+
+.category-card h3 {
+  font-size: 0.96rem;
+}
+
+.category-card p {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.naming-legend {
+  margin-top: var(--space-3);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.25rem;
+  align-items: center;
+}
+
+.official-login-link {
+  font-size: 0.78rem;
+  color: var(--text-muted) !important;
+  opacity: 0.85;
+}
+
+.official-login-link:hover {
+  color: var(--accent-text) !important;
+  opacity: 1;
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background-color: var(--bg-elevated) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-color);
+}
+
+.leaflet-container {
+  font-family: var(--font-sans) !important;
+  background-color: var(--bg-surface-alt) !important;
+}
+
+.cp-leaflet-pin {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.35);
+}
+
+.cp-leaflet-pin.pending { background-color: #d97706; }
+.cp-leaflet-pin.progress { background-color: #2563eb; }
+.cp-leaflet-pin.resolved { background-color: #059669; }
+.cp-leaflet-pin.info { background-color: #dc2626; }
+
+.profile-grid {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  gap: var(--space-6);
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .profile-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.legal-card {
+  max-width: 860px;
+  margin: 0 auto;
+}
+
+.legal-card h2 {
+  font-size: 1.15rem;
+  margin: var(--space-6) 0 var(--space-2);
+}
+
+.legal-card h2:first-child {
+  margin-top: 0;
+}
+
+.legal-card p,
+.legal-card li {
+  color: var(--text-secondary);
+  font-size: 0.93rem;
+  line-height: 1.65;
+}
+
+.legal-card ul {
+  padding-left: 1.25rem;
+  margin-top: 0.4rem;
+}
+
+.govt-id-warning {
+  margin-bottom: var(--space-3);
+  padding: 0.7rem 0.9rem;
+  border-radius: var(--radius-md);
+  background-color: var(--status-pending-bg);
+  border: 1px solid var(--status-pending-border);
+  color: var(--status-pending-text);
+  font-size: 0.83rem;
+  font-weight: 500;
+}
+
+.latlng-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.owner-photo-thumb {
+  width: 96px;
+  height: 70px;
+  object-fit: cover;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+}

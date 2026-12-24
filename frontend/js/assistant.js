@@ -1,163 +1,58 @@
 /* ==========================================================================
-   CivicPulse — AI Civic Assistant JavaScript
-   Features:
-     - Web Speech API Microphone Voice Input with live "Listening..." state
-     - Automatic issue parsing (category + location + description extraction)
-     - 1-click "Auto-Fill Complaint Form →" button into complaint.html
-     - Instant Complaint ID lookup against CivicStore
+   CivicPulse — AI Civic Assistant JavaScript (Live Backend Only)
+   - Exclusively calls relative /api/assistant/chat (no canned replies)
+   - Sends last 8 turns of history for natural multi-turn context
+   - Displays live mode badge, RAG/DB sources, 112 emergency banner & Govt-ID warning
+   - Typing input always visible alongside optional Web Speech API mic
    ========================================================================== */
 
 (function () {
   'use strict';
 
+  const MAX_HISTORY_TURNS = 8;
+
   const WELCOME_HTML = `
-    <p>Hello! I am the <strong>CivicPulse Guide</strong>.</p>
-    <p>Describe or speak a civic problem (for example, <em>"There is a huge pothole near Connaught Place"</em>) and I will detect the category, estimate priority, and generate a <strong>1-click auto-fill link</strong> for the complaint form. You can also enter an ID like <code>SCG-2026-1047</code>.</p>
+    <p>Hello! I am the <strong>CivicPulse AI Guide</strong>, connected live to Google Gemini, our Municipal SLA Policy RAG knowledge base, and read-only SQLite status metrics.</p>
+    <p>Ask any free-form civic question (English, Hindi, or Hinglish), check a Tracking ID like <code>SCG-2026-1042</code>, ask for live stats, or describe a problem for a <strong>1-click Auto-Fill link</strong>.</p>
   `;
 
   function getTimeLabel() {
     return new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   }
 
-  /* ------------------------------------------------------------------------
-     Smart Issue Parser (Category + Location Extraction for Auto-Fill)
-     ------------------------------------------------------------------------ */
-  const CATEGORY_KEYWORDS = [
-    { category: 'Waterlogging', terms: ['waterlog', 'waterlogging', 'flood', 'flooded', 'standing water', 'stagnant water', 'submerged'] },
-    { category: 'Drainage', terms: ['drain', 'drainage', 'sewage', 'sewer', 'manhole', 'clogged', 'gutter'] },
-    { category: 'Water Supply', terms: ['water supply', 'drinking water', 'no water', 'low pressure', 'pipeline', 'water pipe', 'leak', 'seepage', 'burst pipe'] },
-    { category: 'Road and Potholes', terms: ['pothole', 'road', 'footpath', 'crater', 'crack', 'curb', 'asphalt', 'paving', 'highway'] },
-    { category: 'Streetlights', terms: ['streetlight', 'street light', 'lamp', 'pole', 'dark road', 'flicker', 'light out', 'broken light'] },
-    { category: 'Garbage', terms: ['garbage', 'trash', 'waste', 'bin', 'litter', 'dump', 'rubbish', 'smell', 'sanitation'] }
-  ];
+  function formatSafeMarkdown(rawText) {
+    const escaped = CivicUI.escapeHtml(rawText || '');
+    const lines = escaped.split(/\r?\n/);
+    const out = [];
+    let inList = false;
+    const inline = (line) => line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '<code>$1</code>');
 
-  function extractLocation(text) {
-    const match = text.match(/\b(?:near|at|in|on|outside|opposite|along|beside|around)\s+([A-Za-z0-9][A-Za-z0-9\s,'#-]{2,48}?)(?:[.!?;]|$|\s+(?:that|which|is|are|has|have|since|and\s+it|causing))/i);
-    if (match && match[1]) {
-      return match[1].replace(/[.,]+$/, '').trim();
-    }
-    return '';
-  }
-
-  function detectIssueFromMessage(rawText) {
-    const q = rawText.toLowerCase();
-    // Skip pure questions like "how do I..." or "which category..."
-    if (/^(how|what|which|when|where|can i|who)\b/i.test(rawText.trim())) {
-      return null;
-    }
-    for (const entry of CATEGORY_KEYWORDS) {
-      if (entry.terms.some((term) => q.includes(term))) {
-        const location = extractLocation(rawText);
-        return {
-          category: entry.category,
-          location,
-          description: rawText.trim()
-        };
+    for (const line of lines) {
+      const trimmed = line.trim();
+      const bullet = trimmed.match(/^(?:[-*•])\s+(.+)$/);
+      if (bullet) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push(`<li>${inline(bullet[1])}</li>`);
+      } else {
+        if (inList) { out.push('</ul>'); inList = false; }
+        if (trimmed) out.push(`<p>${inline(trimmed)}</p>`);
       }
     }
-    return null;
+    if (inList) out.push('</ul>');
+    return out.join('') || `<p>${inline(escaped)}</p>`;
   }
 
-  function buildReply(rawText) {
-    const q = rawText.trim().toLowerCase();
-
-    // 1. Complaint ID Lookup
-    const idMatch = rawText.match(/SCG-\d{4}-\d+/i);
-    if (idMatch) {
-      const id = idMatch[0].toUpperCase();
-      const rec = CivicStore.findById(id);
-      if (rec) {
-        const sla = CivicStore.getSlaInfo(rec);
-        return `
-          <p>Here is the current record for <code>${CivicUI.escapeHtml(rec.id)}</code>:</p>
-          <ul>
-            <li><strong>Category:</strong> ${CivicUI.escapeHtml(rec.category)} (${CivicUI.escapeHtml(rec.department)})</li>
-            <li><strong>Location:</strong> ${CivicUI.escapeHtml(rec.location)}</li>
-            <li><strong>Priority / SLA:</strong> ${CivicUI.escapeHtml(rec.priority)} • ${CivicUI.escapeHtml(sla.label)}</li>
-            <li><strong>Status:</strong> ${CivicUI.escapeHtml(rec.status)}</li>
-            <li><strong>Assigned Officer:</strong> ${CivicUI.escapeHtml(rec.assignedOfficer || 'Pending assignment')}</li>
-          </ul>
-          <p><a href="track.html?id=${encodeURIComponent(rec.id)}">Open full timeline &amp; details &rarr;</a></p>
-        `;
-      }
-      return `
-        <p>I could not find a complaint matching <code>${CivicUI.escapeHtml(id)}</code>.</p>
-        <p>Try IDs such as <code>SCG-2026-1048</code>, <code>SCG-2026-1047</code>, or <code>SCG-2026-1046</code>, or visit <a href="track.html">Track Complaint</a>.</p>
-      `;
+  function renderModeBadge(mode, fallbackReason) {
+    if (!mode) return '';
+    if (mode.startsWith('gemini')) {
+      const label = mode === 'gemini+rag+db' ? 'Live Gemini + RAG + DB' : 'Live Gemini + RAG';
+      return `<span class="assistant-mode-badge live">● ${label}</span>`;
     }
-
-    // 2. Smart Problem Detection -> 1-Click Auto-Fill CTA
-    const issue = detectIssueFromMessage(rawText);
-    if (issue) {
-      const prio = CivicStore.detectPriority(issue.category, issue.description);
-      const dept = CivicStore.CATEGORY_DEPT_MAP[issue.category] || 'Municipal Operations';
-      const qs = new URLSearchParams({
-        category: issue.category,
-        description: issue.description
-      });
-      if (issue.location) qs.set('location', issue.location);
-
-      return `
-        <p>I identified a civic issue you can report right away:</p>
-        <ul>
-          <li><strong>Detected Category:</strong> ${CivicUI.escapeHtml(issue.category)}</li>
-          <li><strong>Suggested Department:</strong> ${CivicUI.escapeHtml(dept)}</li>
-          <li><strong>Auto-Priority &amp; SLA:</strong> ${CivicUI.escapeHtml(prio.priority)} (${prio.slaHours}h target)</li>
-          ${issue.location ? `<li><strong>Detected Location:</strong> ${CivicUI.escapeHtml(issue.location)}</li>` : ''}
-        </ul>
-        <a class="autofill-cta" href="complaint.html?${qs.toString()}">Auto-Fill Complaint Form &rarr;</a>
-      `;
+    if (mode === 'guardrail') {
+      return `<span class="assistant-mode-badge fallback">🛡 Guardrail Active</span>`;
     }
-
-    // 3. Workflow / FAQ Replies
-    if (q.includes('register') || q.includes('submit') || q.includes('file')) {
-      return `
-        <p>To submit a complaint on CivicPulse:</p>
-        <ul>
-          <li>Open <a href="complaint.html">Register Complaint</a> (or describe the issue here for 1-click auto-fill).</li>
-          <li>Select the closest category and verify the auto-priority / SLA preview.</li>
-          <li>Enter the street address or click <strong>Use GPS</strong> to pin exact coordinates.</li>
-          <li>If a duplicate exists nearby, you can <strong>Upvote (+1)</strong> it instead of creating a duplicate.</li>
-        </ul>
-      `;
-    }
-
-    if (q.includes('track') || q.includes('status')) {
-      return `
-        <p>You can track any complaint by its ID on the <a href="track.html">Track Complaint</a> page or by pasting the ID directly here (e.g., <code>SCG-2026-1047</code>).</p>
-        <p>Resolved tickets also allow you to submit a <strong>1–5 star citizen satisfaction rating</strong>.</p>
-      `;
-    }
-
-    if (q.includes('category') || q.includes('which') || q.includes('choose')) {
-      return `
-        <p>CivicPulse routes 7 municipal categories automatically:</p>
-        <ul>
-          <li><strong>Garbage:</strong> Waste buildup, overflowing bins &rarr; <em>Sanitation &amp; Waste</em></li>
-          <li><strong>Road and Potholes:</strong> Potholes, cracks, curbs &rarr; <em>Roads &amp; Infrastructure</em></li>
-          <li><strong>Water Supply:</strong> Low pressure, pipeline leaks &rarr; <em>Water Works</em></li>
-          <li><strong>Drainage:</strong> Blocked drains, sewage backup &rarr; <em>Stormwater &amp; Drainage</em></li>
-          <li><strong>Waterlogging:</strong> Standing water, flooding &rarr; <em>Stormwater &amp; Drainage</em></li>
-          <li><strong>Streetlights:</strong> Dark or flickering poles &rarr; <em>Street Lighting &amp; Power</em></li>
-          <li><strong>Other:</strong> Public signage &amp; general civic upkeep &rarr; <em>Municipal Operations</em></li>
-        </ul>
-      `;
-    }
-
-    if (q.includes('after') || q.includes('happen') || q.includes('workflow') || q.includes('sla')) {
-      return `
-        <p>Every submitted complaint enters our automated SLA workflow:</p>
-        <ul>
-          <li><strong>Auto-Priority:</strong> Urgent terms assign Critical (12h), High (24h), Medium (48h), or Low (72h) SLA deadlines.</li>
-          <li><strong>Upvotes Escalate:</strong> Reports reaching 5+ citizen upvotes automatically escalate priority.</li>
-          <li><strong>Officer Dispatch:</strong> Administrators assign field officers and log resolution notes inside the Command Centre.</li>
-        </ul>
-      `;
-    }
-
-    return `
-      <p>Try describing a civic issue—like <em>"Broken streetlight at Lodhi Garden"</em> or <em>"Huge pothole near Connaught Place"</em>—and I will prepare a 1-click auto-filled complaint form. You can also enter an ID like <code>SCG-2026-1047</code> to check status.</p>
-    `;
+    const extra = fallbackReason ? ` — ${CivicUI.escapeHtml(fallbackReason)}` : '';
+    return `<span class="assistant-mode-badge fallback">▲ Fallback Mode${extra}</span>`;
   }
 
   document.addEventListener('DOMContentLoaded', () => {
@@ -170,170 +65,132 @@
     const listeningBanner = document.getElementById('listeningBanner');
     if (!messagesEl || !form || !input) return;
 
-    const scrollToBottom = () => {
-      messagesEl.scrollTop = messagesEl.scrollHeight;
-    };
+    const history = [];
+    const scrollBottom = () => { messagesEl.scrollTop = messagesEl.scrollHeight; };
 
-    const appendMessage = (role, htmlContent) => {
-      const wrapper = document.createElement('div');
-      wrapper.className = `chat-msg ${role}`;
-      const avatarText = role === 'assistant' ? 'AI' : 'You';
-      wrapper.innerHTML = `
-        <div class="chat-avatar" aria-hidden="true">${avatarText}</div>
+    const appendMsg = (role, html, metaHtml = '', isError = false) => {
+      const wrap = document.createElement('div');
+      wrap.className = `chat-msg ${role}`;
+      wrap.innerHTML = `
+        <div class="chat-avatar" aria-hidden="true">${role === 'assistant' ? 'AI' : 'You'}</div>
         <div>
-          <div class="chat-bubble">${htmlContent}</div>
-          <div class="chat-time">${getTimeLabel()}</div>
+          <div class="chat-bubble${isError ? ' is-error' : ''}">${html}</div>
+          <div class="assistant-meta-row"><span class="chat-time">${getTimeLabel()}</span>${metaHtml}</div>
         </div>
       `;
-      messagesEl.appendChild(wrapper);
-      scrollToBottom();
-      return wrapper;
+      messagesEl.appendChild(wrap);
+      scrollBottom();
+      return wrap;
     };
 
     const appendTyping = () => {
       const el = document.createElement('div');
       el.className = 'chat-msg assistant';
-      el.innerHTML = `
-        <div class="chat-avatar" aria-hidden="true">AI</div>
-        <div class="chat-bubble">
-          <div class="typing-dots" aria-label="Analyzing message">
-            <span></span><span></span><span></span>
-          </div>
-        </div>
-      `;
+      el.innerHTML = `<div class="chat-avatar">AI</div><div class="chat-bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>`;
       messagesEl.appendChild(el);
-      scrollToBottom();
+      scrollBottom();
       return el;
     };
 
     const sendQuestion = async (rawText) => {
       const text = rawText.trim();
       if (!text) return;
-
-      appendMessage('user', `<p>${CivicUI.escapeHtml(text)}</p>`);
+      appendMsg('user', `<p>${CivicUI.escapeHtml(text)}</p>`);
       input.value = '';
       sendBtn.disabled = true;
       input.disabled = true;
 
       const typing = appendTyping();
-      const apiRes = await CivicAPI.chat(text);
-
+      const res = await CivicAPI.chat(text, history.slice(-MAX_HISTORY_TURNS));
       typing.remove();
-      if (apiRes && apiRes.reply) {
-        let html = `<p>${CivicUI.escapeHtml(apiRes.reply)}</p>`;
-        if (apiRes.type === 'tracking' && apiRes.complaint) {
-          html += `<p><a href="track.html?id=${encodeURIComponent(apiRes.complaint.id)}">Open full timeline &amp; details &rarr;</a></p>`;
-        } else if (apiRes.type === 'autofill' && apiRes.detectedIssue) {
-          const iss = apiRes.detectedIssue;
-          const qs = new URLSearchParams({
-            category: iss.category,
-            description: iss.description
-          });
-          if (iss.location) qs.set('location', iss.location);
-          html += `<a class="autofill-cta" href="complaint.html?${qs.toString()}">Auto-Fill Complaint Form &rarr;</a>`;
-        }
-        if (Array.isArray(apiRes.citations) && apiRes.citations.length > 0) {
-          html += `<div class="citation-row">${apiRes.citations.map((c) => `<span class="policy-chip">${CivicUI.escapeHtml(c)}</span>`).join('')}</div>`;
-        }
-        appendMessage('assistant', html);
-      } else {
-        appendMessage('assistant', buildReply(text));
+
+      if (!res.ok || !res.data || !res.data.reply) {
+        const msg = res.error || 'Unable to reach /api/assistant/chat.';
+        appendMsg(
+          'assistant',
+          `<p><strong>Backend Error:</strong> ${CivicUI.escapeHtml(msg)}</p>`,
+          `<span class="assistant-mode-badge error">✕ Connection Error</span>`,
+          true
+        );
+        sendBtn.disabled = false;
+        input.disabled = false;
+        input.focus();
+        return;
       }
+
+      const data = res.data;
+      let html = '';
+      if (data.emergencyBanner) {
+        html += `<div class="emergency-bar" style="margin-bottom:0.65rem;padding:0.55rem 0.75rem;">${formatSafeMarkdown(data.emergencyBanner)}</div>`;
+      }
+      if (data.govtIdWarning) {
+        html += `<div class="govt-id-warning">${CivicUI.escapeHtml(data.govtIdWarning)}</div>`;
+      }
+      html += formatSafeMarkdown(data.reply);
+
+      if (data.type === 'tracking' && data.complaint && data.complaint.id) {
+        html += `<p style="margin-top:0.5rem;"><a href="track.html?id=${encodeURIComponent(data.complaint.id)}">Open public timeline for ${CivicUI.escapeHtml(data.complaint.id)} &rarr;</a></p>`;
+      }
+      if (data.detectedIssue && data.detectedIssue.category) {
+        const iss = data.detectedIssue;
+        const qs = new URLSearchParams({ category: iss.category, description: iss.description || text });
+        if (iss.location) qs.set('location', iss.location);
+        html += `<a class="autofill-cta" href="complaint.html?${qs.toString()}">Auto-Fill Complaint Form &rarr;</a>`;
+      }
+      const sources = Array.isArray(data.sources) ? data.sources : [];
+      if (sources.length > 0) {
+        html += `<div class="citation-row">${sources.map((s) => `<span class="policy-chip">${CivicUI.escapeHtml(s)}</span>`).join('')}</div>`;
+      }
+
+      appendMsg('assistant', html, renderModeBadge(data.mode, data.fallbackReason), false);
+
+      history.push({ role: 'user', content: text });
+      history.push({ role: 'assistant', content: data.reply });
+      while (history.length > MAX_HISTORY_TURNS) history.shift();
 
       sendBtn.disabled = false;
       input.disabled = false;
       input.focus();
     };
 
-    // Web Speech API Voice Input
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let recognition = null;
-    let isListening = false;
-
-    const setListeningUi = (active) => {
-      isListening = active;
-      if (micBtn) {
-        micBtn.classList.toggle('listening', active);
-        micBtn.setAttribute('aria-pressed', String(active));
-        micBtn.title = active ? 'Stop listening' : 'Speak your complaint (Voice Input)';
-      }
-      if (listeningBanner) {
-        listeningBanner.classList.toggle('visible', active);
-      }
-    };
-
+    // Optional Voice Input (never blocks typing)
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (micBtn) {
-      if (!SpeechRecognition) {
-        micBtn.addEventListener('click', () => {
-          CivicUI.toast('Voice input requires a Web Speech API browser (Chrome or Edge). Please type your message instead.', 'warning');
-        });
+      if (!SpeechRec) {
+        micBtn.addEventListener('click', () => CivicUI.toast('Voice input is not supported in this browser. You can type your message directly.', 'info'));
       } else {
-        recognition = new SpeechRecognition();
-        recognition.lang = 'en-IN';
-        recognition.interimResults = true;
-        recognition.maxAlternatives = 1;
-
-        recognition.onstart = () => {
-          setListeningUi(true);
+        const rec = new SpeechRec();
+        rec.lang = 'en-IN';
+        rec.interimResults = true;
+        let listening = false;
+        const setUI = (on) => {
+          listening = on;
+          micBtn.classList.toggle('listening', on);
+          micBtn.setAttribute('aria-pressed', String(on));
+          listeningBanner.classList.toggle('visible', on);
         };
-
-        recognition.onresult = (event) => {
-          let transcript = '';
-          for (let i = 0; i < event.results.length; i++) {
-            transcript += event.results[i][0].transcript;
-          }
-          input.value = transcript;
-          if (event.results[event.results.length - 1].isFinal && transcript.trim()) {
-            setListeningUi(false);
-            sendQuestion(transcript.trim());
-          }
+        rec.onstart = () => setUI(true);
+        rec.onend = () => setUI(false);
+        rec.onerror = () => {
+          setUI(false);
+          CivicUI.toast('Microphone permission denied or unavailable. Please type your message instead.', 'warning');
         };
-
-        recognition.onerror = (event) => {
-          setListeningUi(false);
-          if (event.error !== 'no-speech' && event.error !== 'aborted') {
-            CivicUI.toast('Microphone access denied or unavailable. Please type your message.', 'warning');
-          }
+        rec.onresult = (ev) => {
+          let t = '';
+          for (let i = 0; i < ev.results.length; i++) t += ev.results[i][0].transcript;
+          input.value = t;
+          if (ev.results[ev.results.length - 1].isFinal && t.trim()) { setUI(false); sendQuestion(t.trim()); }
         };
-
-        recognition.onend = () => {
-          setListeningUi(false);
-        };
-
         micBtn.addEventListener('click', () => {
-          if (isListening) {
-            recognition.stop();
-            setListeningUi(false);
-          } else {
-            try {
-              recognition.start();
-            } catch {
-              setListeningUi(false);
-            }
-          }
+          if (listening) { rec.stop(); setUI(false); }
+          else { try { rec.start(); } catch { setUI(false); } }
         });
       }
     }
 
-    appendMessage('assistant', WELCOME_HTML);
-
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      sendQuestion(input.value);
-    });
-
-    document.querySelectorAll('[data-prompt]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        sendQuestion(btn.getAttribute('data-prompt'));
-      });
-    });
-
-    if (clearBtn) {
-      clearBtn.addEventListener('click', () => {
-        messagesEl.innerHTML = '';
-        appendMessage('assistant', WELCOME_HTML);
-        CivicUI.toast('Chat conversation cleared.', 'info');
-      });
-    }
+    appendMsg('assistant', WELCOME_HTML);
+    form.addEventListener('submit', (e) => { e.preventDefault(); sendQuestion(input.value); });
+    document.querySelectorAll('[data-prompt]').forEach((b) => b.addEventListener('click', () => sendQuestion(b.getAttribute('data-prompt'))));
+    if (clearBtn) clearBtn.addEventListener('click', () => { history.length = 0; messagesEl.innerHTML = ''; appendMsg('assistant', WELCOME_HTML); });
   });
 })();

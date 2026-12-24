@@ -1,205 +1,336 @@
 /* ==========================================================================
-   CivicPulse — Citizen Features JavaScript
-   Powers:
-     1. Citizen Homepage (index.html): Overview stats & MapLibre GL JS city map
-     2. Complaint Registration (complaint.html): URL auto-fill, live duplicate
-        detection + upvoting, GPS location picker, auto-priority hint, validation
-     3. Complaint Tracking (track.html): ID lookup, SLA status, officer &
-        resolution note display, and 5-star citizen satisfaction rating
+   CivicPulse — Citizen Frontend JavaScript
+   - Homepage (index.html): /api/meta categories, live SQLite KPIs, Leaflet map
+     (+ optional dynamic Google Maps fallback), auto-refresh on focus
+   - Register (complaint.html): canvas EXIF-stripping photo compression,
+     two-way GPS/Address <-> Pin <-> lat/lng sync, live duplicate alert + upvote,
+     consent checkbox, 112/Govt-ID live warnings, Copy ID & Receipt (.txt)
+   - Track (track.html): public PII-masked /api/track/{id} lookup & 5-star rating
    ========================================================================== */
 
 (function () {
   'use strict';
 
-  const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
-  const DEFAULT_CENTER = CivicStore.DEFAULT_COORDS || [77.2167, 28.6229];
-  const DEFAULT_ZOOM = 11.8;
+  const DEFAULT_COORDS = CivicUI.DEFAULT_COORDS || [77.2167, 28.6229]; // [lng, lat]
+  const STATUS_COLOR = {
+    'Pending': '#d97706',
+    'In Progress': '#2563eb',
+    'Resolved': '#059669',
+    'Info Requested': '#dc2626'
+  };
 
-  /* ------------------------------------------------------------------------
-     1. Homepage: Overview Statistics & Interactive MapLibre GL JS Map
-     ------------------------------------------------------------------------ */
-  function initHomepageStats() {
-    const totalEl = document.getElementById('statTotal');
-    if (!totalEl) return;
-
-    const stats = CivicStore.getStats();
-    totalEl.textContent = String(stats.total);
-    document.getElementById('statPending').textContent = String(stats.pending);
-    document.getElementById('statProgress').textContent = String(stats.inProgress);
-    document.getElementById('statResolved').textContent = String(stats.resolved);
-  }
-
-  function statusToMarkerClass(status) {
+  function statusCls(status) {
     if (status === 'In Progress') return 'progress';
     if (status === 'Resolved') return 'resolved';
     if (status === 'Info Requested') return 'info';
     return 'pending';
   }
 
-  function initCityMap() {
-    const container = document.getElementById('cityMap');
-    if (!container) return;
+  function makeLeafletIcon(status) {
+    return L.divIcon({
+      className: 'cp-leaflet-wrapper',
+      html: `<div class="cp-leaflet-pin ${statusCls(status)}"></div>`,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+      popupAnchor: [0, -12]
+    });
+  }
 
-    const loadingState = document.getElementById('mapLoadingState');
-    const errorState = document.getElementById('mapErrorState');
-    const errorMsg = document.getElementById('mapErrorMsg');
-    const statusText = document.getElementById('mapSearchStatus');
-    const searchForm = document.getElementById('mapSearchForm');
-    const searchInput = document.getElementById('mapSearchInput');
-    const resetBtn = document.getElementById('mapResetBtn');
-
-    const showError = (msg) => {
-      if (loadingState) loadingState.classList.add('hidden');
-      if (errorState) errorState.classList.remove('hidden');
-      if (errorMsg && msg) errorMsg.textContent = msg;
-      if (statusText) statusText.textContent = 'Interactive map could not be loaded. Use Track Complaint to view records.';
-    };
-
-    if (typeof window.maplibregl === 'undefined') {
-      showError('MapLibre GL JS failed to load. Please check your internet connection or reload the page.');
-      return;
-    }
-
-    let map;
-    let loadFinished = false;
-    const markers = [];
-    const complaints = CivicStore.getComplaints();
-
-    const timeoutId = setTimeout(() => {
-      if (!loadFinished) {
-        showError('The OpenFreeMap tile service took too long to respond. Please check your connection and retry.');
-      }
-    }, 12000);
-
-    try {
-      map = new maplibregl.Map({
-        container: 'cityMap',
-        style: MAP_STYLE_URL,
-        center: DEFAULT_CENTER,
-        zoom: DEFAULT_ZOOM,
-        attributionControl: true
-      });
-    } catch (err) {
-      clearTimeout(timeoutId);
-      showError('Unable to initialize the map renderer in this browser.');
-      return;
-    }
-
-    map.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right');
-
-    const buildPopupHtml = (c) => `
+  function buildPublicPopupHtml(c) {
+    const hitl = c.hitlRequired && c.status !== 'Resolved'
+      ? '<span class="hitl-table-badge" style="margin-top:0;">HITL Pending</span>'
+      : '';
+    return `
       <div class="popup-id">${CivicUI.escapeHtml(c.id)}</div>
       <div class="popup-title">${CivicUI.escapeHtml(c.category)}: ${CivicUI.escapeHtml(c.title)}</div>
       <div class="popup-meta">${CivicUI.escapeHtml(c.location)}</div>
-      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;margin-bottom:0.45rem;">
+      <div style="display:flex;gap:0.35rem;flex-wrap:wrap;align-items:center;margin-bottom:0.45rem;">
         ${CivicUI.getPriorityBadge(c.priority)}
-        ${CivicUI.getSlaBadge(c)}
+        ${CivicUI.getSlaBadge(c.sla)}
+        <span class="upvote-pill ${(c.upvotes || 1) >= 5 ? 'hot' : ''}" style="font-size:0.7rem;padding:0.12rem 0.42rem;">▲ ${Number(c.upvotes) || 1}</span>
+        ${hitl}
       </div>
       <div class="popup-footer">
         ${CivicUI.getStatusBadge(c.status)}
         <a href="track.html?id=${encodeURIComponent(c.id)}" style="font-size:0.8rem;font-weight:600;">Track &rarr;</a>
       </div>
     `;
+  }
 
-    const addMarkers = (items) => {
-      markers.forEach((m) => m.marker.remove());
-      markers.length = 0;
+  /* ------------------------------------------------------------------------
+     1. Homepage Categories & Live Stats
+     ------------------------------------------------------------------------ */
+  function renderHomeCategories() {
+    const grid = document.getElementById('homeCategoriesGrid');
+    if (!grid) return;
+    const meta = CivicMeta.get();
+    grid.innerHTML = meta.categories
+      .map((c) => `
+        <a class="category-card" href="complaint.html?category=${encodeURIComponent(c.value)}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.4rem;">
+            <h3>${CivicUI.escapeHtml(c.label)}</h3>
+            ${CivicUI.getPriorityBadge(c.basePriority)}
+          </div>
+          <p>${CivicUI.escapeHtml(c.description)}</p>
+          <span style="font-size:0.74rem;color:var(--accent-text);font-weight:600;margin-top:auto;">${CivicUI.escapeHtml(c.department)}</span>
+        </a>
+      `)
+      .join('');
+  }
 
-      items.forEach((c) => {
-        if (!Array.isArray(c.coords) || c.coords.length !== 2) return;
-        const el = document.createElement('button');
-        el.type = 'button';
-        el.className = `civic-marker ${statusToMarkerClass(c.status)}`;
-        el.setAttribute('aria-label', `${c.id}: ${c.category} at ${c.location}`);
-        el.title = `${c.id} — ${c.category} (${c.status})`;
+  async function refreshHomeStats() {
+    const totalEl = document.getElementById('statTotal');
+    if (!totalEl) return;
+    const res = await CivicAPI.getStats();
+    if (!res.ok || !res.data) return;
+    const s = res.data;
+    totalEl.textContent = String(s.total);
+    document.getElementById('statPending').textContent = String(s.pending);
+    document.getElementById('statProgress').textContent = String(s.inProgress);
+    document.getElementById('statResolved').textContent = String(s.resolved);
+    const clk = document.getElementById('serverClockBadge');
+    if (clk && s.serverTimeUtc) {
+      clk.textContent = `Server: ${CivicUI.formatDate(s.serverTimeUtc, true)}`;
+    }
+  }
 
-        const popup = new maplibregl.Popup({ offset: 18, maxWidth: '290px' }).setHTML(buildPopupHtml(c));
-        const marker = new maplibregl.Marker({ element: el })
-          .setLngLat(c.coords)
-          .setPopup(popup)
-          .addTo(map);
+  /* ------------------------------------------------------------------------
+     2. Homepage Live Map (Leaflet Primary + Optional Google Maps)
+     ------------------------------------------------------------------------ */
+  async function initCityMap() {
+    const container = document.getElementById('cityMap');
+    if (!container) return;
 
-        markers.push({ complaint: c, marker, popup });
-      });
+    const loadingState = document.getElementById('mapLoadingState');
+    const errorState = document.getElementById('mapErrorState');
+    const statusText = document.getElementById('mapSearchStatus');
+    const providerBadge = document.getElementById('mapProviderBadge');
+    const searchForm = document.getElementById('mapSearchForm');
+    const searchInput = document.getElementById('mapSearchInput');
+    const resetBtn = document.getElementById('mapResetBtn');
+    const refreshBtn = document.getElementById('mapRefreshBtn');
+    const retryBtn = document.getElementById('mapRetryBtn');
+
+    if (retryBtn) retryBtn.addEventListener('click', () => window.location.reload());
+
+    // Check optional Google Maps key from /api/config (fallback to Leaflet cleanly)
+    let useGoogle = false;
+    const gKey = await CivicMaps.shouldUseGoogle();
+    if (gKey) {
+      useGoogle = await CivicMaps.loadGoogleScript(gKey);
+    }
+
+    let currentComplaints = [];
+    let leafletMap = null;
+    let leafletLayer = null;
+    let gMap = null;
+    let gMarkers = [];
+    let gInfoWindow = null;
+
+    const hideLoading = () => { if (loadingState) loadingState.classList.add('hidden'); if (errorState) errorState.classList.add('hidden'); };
+    const showError = (msg) => {
+      if (loadingState) loadingState.classList.add('hidden');
+      if (errorState) errorState.classList.remove('hidden');
+      const e = document.getElementById('mapErrorMsg');
+      if (e && msg) e.textContent = msg;
     };
 
-    map.on('load', () => {
-      loadFinished = true;
-      clearTimeout(timeoutId);
-      if (loadingState) loadingState.classList.add('hidden');
-      if (errorState) errorState.classList.add('hidden');
-      addMarkers(complaints);
-      if (statusText) {
-        statusText.textContent = `Showing ${markers.length} active civic grievance marker${markers.length === 1 ? '' : 's'} on OpenFreeMap Liberty.`;
+    const drawMarkers = (items, fitAll = false) => {
+      if (useGoogle && gMap) {
+        gMarkers.forEach((m) => m.setMap(null));
+        gMarkers = [];
+        const bounds = new google.maps.LatLngBounds();
+        let count = 0;
+        items.forEach((c) => {
+          if (!Array.isArray(c.coords) || c.coords.length !== 2) return;
+          const pos = { lat: Number(c.coords[1]), lng: Number(c.coords[0]) };
+          if (!Number.isFinite(pos.lat) || !Number.isFinite(pos.lng)) return;
+          count++;
+          bounds.extend(pos);
+          const marker = new google.maps.Marker({
+            map: gMap,
+            position: pos,
+            title: `${c.id} — ${c.category}`,
+            icon: {
+              path: google.maps.SymbolPath.CIRCLE,
+              scale: 9,
+              fillColor: STATUS_COLOR[c.status] || '#d97706',
+              fillOpacity: 1,
+              strokeColor: '#ffffff',
+              strokeWeight: 2.5
+            }
+          });
+          marker.addListener('click', () => {
+            gInfoWindow.setContent(buildPublicPopupHtml(c));
+            gInfoWindow.open(gMap, marker);
+          });
+          gMarkers.push(marker);
+        });
+        if (fitAll && count > 1) gMap.fitBounds(bounds);
+        else if (fitAll && count === 1) { gMap.setCenter(bounds.getCenter()); gMap.setZoom(14); }
+        return count;
       }
-    });
 
-    map.on('error', (e) => {
-      if (!loadFinished) {
-        clearTimeout(timeoutId);
-        console.warn('MapLibre error:', e);
-        showError('Unable to fetch map tiles from OpenFreeMap. Please verify network access and try again.');
+      if (!leafletMap || !leafletLayer) return 0;
+      leafletLayer.clearLayers();
+      const latLngs = [];
+      items.forEach((c) => {
+        if (!Array.isArray(c.coords) || c.coords.length !== 2) return;
+        const lng = Number(c.coords[0]);
+        const lat = Number(c.coords[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        latLngs.push([lat, lng]);
+        L.marker([lat, lng], { icon: makeLeafletIcon(c.status) })
+          .bindPopup(buildPublicPopupHtml(c), { maxWidth: 295 })
+          .addTo(leafletLayer);
+      });
+      if (fitAll && latLngs.length > 1) leafletMap.fitBounds(latLngs, { padding: [40, 40], maxZoom: 14 });
+      else if (fitAll && latLngs.length === 1) leafletMap.setView(latLngs[0], 14);
+      return latLngs.length;
+    };
+
+    const syncLive = async (fitAll = false, notify = false) => {
+      const res = await CivicAPI.listComplaints();
+      if (!res.ok || !res.data) {
+        if (statusText) statusText.textContent = 'Unable to reach /api/complaints right now.';
+        return;
       }
-    });
+      currentComplaints = res.data.complaints || [];
+      refreshHomeStats();
+      const q = searchInput ? searchInput.value.trim().toLowerCase() : '';
+      const filtered = q
+        ? currentComplaints.filter((c) =>
+            c.id.toLowerCase().includes(q) || c.location.toLowerCase().includes(q) ||
+            (c.landmark || '').toLowerCase().includes(q) || c.category.toLowerCase().includes(q) ||
+            c.title.toLowerCase().includes(q)
+          )
+        : currentComplaints;
+      const shown = drawMarkers(filtered, fitAll);
+      const stamp = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      if (statusText) statusText.textContent = `Showing ${shown} live SQLite marker${shown === 1 ? '' : 's'} (synced at ${stamp}).`;
+      if (notify) CivicUI.toast(`Synced ${shown} live complaints.`, 'info');
+    };
 
-    const retryBtn = document.getElementById('mapRetryBtn');
-    if (retryBtn) {
-      retryBtn.addEventListener('click', () => window.location.reload());
+    if (useGoogle) {
+      if (providerBadge) providerBadge.textContent = 'Google Maps';
+      gMap = new google.maps.Map(container, { center: { lat: DEFAULT_COORDS[1], lng: DEFAULT_COORDS[0] }, zoom: 12 });
+      gInfoWindow = new google.maps.InfoWindow();
+      hideLoading();
+      await syncLive(true, false);
+    } else {
+      if (providerBadge) providerBadge.textContent = 'Leaflet + OSM';
+      if (typeof window.L === 'undefined') {
+        showError('Leaflet map library failed to load. Please check your connection.');
+        return;
+      }
+      leafletMap = L.map('cityMap').setView([DEFAULT_COORDS[1], DEFAULT_COORDS[0]], 12);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; OpenStreetMap contributors',
+        maxZoom: 19
+      }).addTo(leafletMap);
+      leafletLayer = L.layerGroup().addTo(leafletMap);
+      hideLoading();
+      setTimeout(() => leafletMap.invalidateSize(), 150);
+      await syncLive(true, false);
+      window.addEventListener('resize', () => leafletMap.invalidateSize());
+      window.addEventListener('orientationchange', () => setTimeout(() => leafletMap.invalidateSize(), 200));
     }
+
+    window.addEventListener('focus', () => syncLive(false, false));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') syncLive(false, false); });
+    if (refreshBtn) refreshBtn.addEventListener('click', async () => { refreshBtn.disabled = true; await syncLive(true, true); refreshBtn.disabled = false; });
 
     if (searchForm && searchInput) {
       searchForm.addEventListener('submit', (e) => {
         e.preventDefault();
-        const query = searchInput.value.trim().toLowerCase();
-        if (!query) {
-          addMarkers(complaints);
-          map.flyTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM, duration: 700 });
-          if (statusText) statusText.textContent = `Showing all ${complaints.length} civic grievance markers.`;
+        const q = searchInput.value.trim().toLowerCase();
+        const filtered = q
+          ? currentComplaints.filter((c) =>
+              c.id.toLowerCase().includes(q) || c.location.toLowerCase().includes(q) ||
+              (c.landmark || '').toLowerCase().includes(q) || c.category.toLowerCase().includes(q) ||
+              c.title.toLowerCase().includes(q)
+            )
+          : currentComplaints;
+        if (filtered.length === 0) {
+          CivicUI.toast('No matching complaints found on the map.', 'warning');
+          if (statusText) statusText.textContent = `No markers matched "${searchInput.value.trim()}".`;
           return;
         }
-
-        const matches = complaints.filter((c) =>
-          c.id.toLowerCase().includes(query) ||
-          c.location.toLowerCase().includes(query) ||
-          (c.landmark || '').toLowerCase().includes(query) ||
-          c.category.toLowerCase().includes(query) ||
-          c.title.toLowerCase().includes(query)
-        );
-
-        if (matches.length === 0) {
-          if (statusText) {
-            statusText.textContent = `No markers matched "${searchInput.value.trim()}". Try "Janpath", "Drainage", "Lodhi", or "SCG-2026-1047".`;
-          }
-          CivicUI.toast('No matching locations found on the map.', 'warning');
-          return;
-        }
-
-        addMarkers(matches);
-        const first = matches[0];
-        map.flyTo({ center: first.coords, zoom: 14.2, duration: 850 });
-        const found = markers.find((m) => m.complaint.id === first.id);
-        if (found) found.marker.togglePopup();
-
-        if (statusText) {
-          statusText.textContent = `Found ${matches.length} marker${matches.length === 1 ? '' : 's'} matching "${searchInput.value.trim()}". Focused on ${first.id}.`;
-        }
+        const n = drawMarkers(filtered, true);
+        if (statusText) statusText.textContent = `Showing ${n} matching marker${n === 1 ? '' : 's'}.`;
       });
     }
 
     if (resetBtn) {
       resetBtn.addEventListener('click', () => {
         if (searchInput) searchInput.value = '';
-        addMarkers(complaints);
-        map.flyTo({ center: DEFAULT_CENTER, zoom: DEFAULT_ZOOM, duration: 700 });
-        if (statusText) statusText.textContent = `Showing all ${complaints.length} civic grievance markers.`;
+        drawMarkers(currentComplaints, true);
+        if (statusText) statusText.textContent = `Showing all ${currentComplaints.length} live SQLite markers.`;
       });
     }
   }
 
   /* ------------------------------------------------------------------------
-     2. Complaint Registration Page (complaint.html)
+     3. Client-Side Photo Compression & EXIF Stripping (<canvas>)
      ------------------------------------------------------------------------ */
-  function initComplaintForm() {
+  function compressAndStripExif(file, maxBytes = 2 * 1024 * 1024) {
+    return new Promise((resolve, reject) => {
+      const validTypes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!validTypes.includes(file.type)) {
+        reject(new Error('Only genuine JPEG, PNG, and WebP images are supported.'));
+        return;
+      }
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read selected file.'));
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('File is not a valid image (corrupt or spoofed extension).'));
+        img.onload = () => {
+          const maxDim = 1600;
+          let { width, height } = img;
+          if (width > maxDim || height > maxDim) {
+            const ratio = Math.min(maxDim / width, maxDim / height);
+            width = Math.round(width * ratio);
+            height = Math.round(height * ratio);
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, width, height);
+
+          // Re-encoding through canvas automatically strips hidden EXIF camera/GPS metadata
+          const outMime = file.type === 'image/png' ? 'image/webp' : 'image/jpeg';
+          let quality = 0.82;
+          const tryBlob = () => {
+            canvas.toBlob((blob) => {
+              if (!blob) { reject(new Error('Image compression failed.')); return; }
+              if (blob.size > maxBytes && quality > 0.45) {
+                quality -= 0.15;
+                tryBlob();
+                return;
+              }
+              if (blob.size > maxBytes) {
+                reject(new Error('Compressed image still exceeds 2 MB. Choose a smaller photo.'));
+                return;
+              }
+              const ext = outMime === 'image/webp' ? 'webp' : 'jpg';
+              const cleanFile = new File([blob], `evidence.${ext}`, { type: outMime });
+              resolve({ file: cleanFile, previewUrl: URL.createObjectURL(blob), size: blob.size });
+            }, outMime, quality);
+          };
+          tryBlob();
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  /* ------------------------------------------------------------------------
+     4. Complaint Registration Page (complaint.html)
+     ------------------------------------------------------------------------ */
+  async function initComplaintForm() {
     const form = document.getElementById('complaintForm');
     if (!form) return;
 
@@ -207,6 +338,10 @@
     const descriptionEl = document.getElementById('complaintDescription');
     const locationEl = document.getElementById('complaintLocation');
     const landmarkEl = document.getElementById('complaintLandmark');
+    const contactEl = document.getElementById('complaintContact');
+    const consentEl = document.getElementById('privacyConsent');
+    const inputLat = document.getElementById('inputLat');
+    const inputLng = document.getElementById('inputLng');
     const imageEl = document.getElementById('evidenceImage');
     const uploadZone = document.getElementById('uploadZone');
     const previewWrap = document.getElementById('uploadPreview');
@@ -218,674 +353,471 @@
     const suggestedDeptEl = document.getElementById('suggestedDeptHint');
     const autoPriorityEl = document.getElementById('autoPriorityHint');
     const submitBtn = document.getElementById('submitComplaintBtn');
-
-    // GPS elements
     const gpsBtn = document.getElementById('useGpsBtn');
+    const geocodeBtn = document.getElementById('geocodeBtn');
     const gpsStatus = document.getElementById('gpsStatus');
-
-    // Duplicate alert elements
+    const coordReadout = document.getElementById('coordReadout');
+    const coordSourceBadge = document.getElementById('coordSourceBadge');
+    const emBanner = document.getElementById('formEmergencyBanner');
+    const govtWarn = document.getElementById('formGovtIdWarn');
     const dupAlert = document.getElementById('duplicateAlert');
     const dupTitle = document.getElementById('duplicateAlertTitle');
     const dupMeta = document.getElementById('duplicateAlertMeta');
     const dupUpvoteBtn = document.getElementById('duplicateUpvoteBtn');
     const dupTrackLink = document.getElementById('duplicateTrackLink');
 
-    const MAX_CHARS = 500;
-    const MIN_CHARS = 20;
-    const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
-    let uploadedDataUrl = null;
-    let capturedCoords = null;
-    let matchedDuplicateId = null;
+    // Populate categories from canonical /api/meta
+    const meta = CivicMeta.get();
+    categoryEl.innerHTML = `<option value="">Select a category...</option>` +
+      meta.categories.map((c) => `<option value="${CivicUI.escapeHtml(c.value)}">${CivicUI.escapeHtml(c.label)}</option>`).join('');
 
-    const setFieldError = (input, errorId, message) => {
-      const errEl = document.getElementById(errorId);
-      if (message) {
-        input.classList.add('is-invalid');
-        if (errEl) {
-          errEl.textContent = message;
-          errEl.classList.add('visible');
-        }
+    let capturedCoords = null;
+    let coordSource = 'Default City Fallback';
+    let compressedPhotoFile = null;
+    let matchedDuplicateId = null;
+    let lastCreatedComplaint = null;
+
+    const setFieldError = (input, errId, msg) => {
+      const errEl = document.getElementById(errId);
+      if (msg) {
+        if (input) input.classList.add('is-invalid');
+        if (errEl) { errEl.textContent = msg; errEl.classList.add('visible'); }
         return false;
       }
-      input.classList.remove('is-invalid');
-      if (errEl) {
-        errEl.textContent = '';
-        errEl.classList.remove('visible');
-      }
+      if (input) input.classList.remove('is-invalid');
+      if (errEl) { errEl.textContent = ''; errEl.classList.remove('visible'); }
       return true;
     };
 
-    // Update department routing & live auto-priority/SLA hint
-    const refreshTriageHints = () => {
+    const refreshHints = () => {
       const cat = categoryEl.value;
       const desc = descriptionEl.value;
-      const dept = CivicStore.CATEGORY_DEPT_MAP[cat];
       if (suggestedDeptEl) {
-        suggestedDeptEl.textContent = dept
-          ? `Routed dept: ${dept}`
-          : 'Select a category to preview department routing.';
+        suggestedDeptEl.textContent = cat ? `Routed dept: ${CivicMeta.deptFor(cat)}` : 'Select a category to preview department routing.';
       }
-      if (autoPriorityEl) {
-        if (cat || desc.trim().length > 5) {
-          const detected = CivicStore.detectPriority(cat || 'Other', desc);
-          autoPriorityEl.innerHTML = `Auto-Priority: ${CivicUI.getPriorityBadge(detected.priority)} <span>(${detected.slaHours}h SLA)</span>`;
-        } else {
-          autoPriorityEl.innerHTML = '';
+      if (autoPriorityEl && cat) {
+        const bp = CivicUI.detectLocalEmergency(desc) ? 'Critical' : CivicMeta.basePriorityFor(cat);
+        const hrs = (meta.slaRules[bp] && meta.slaRules[bp].hours) || 48;
+        autoPriorityEl.innerHTML = `Est. SLA: ${CivicUI.getPriorityBadge(bp)} <span>(${hrs}h)</span>`;
+      } else if (autoPriorityEl) {
+        autoPriorityEl.innerHTML = '';
+      }
+      if (emBanner) emBanner.style.display = CivicUI.detectLocalEmergency(`${desc} ${locationEl.value}`) ? 'flex' : 'none';
+      if (govtWarn) govtWarn.style.display = CivicUI.detectLocalGovtId(`${desc} ${locationEl.value}`) ? 'block' : 'none';
+    };
+
+    // Two-Way Leaflet Pin Picker <-> lat/lng inputs <-> address
+    let pickerMap = null;
+    let pickerMarker = null;
+    const syncCoordUi = (lng, lat, label, isExact, moveMap = false) => {
+      capturedCoords = [Number(lng.toFixed(6)), Number(lat.toFixed(6))];
+      coordSource = label;
+      if (inputLat) inputLat.value = lat.toFixed(5);
+      if (inputLng) inputLng.value = lng.toFixed(5);
+      if (coordReadout) coordReadout.textContent = `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+      if (coordSourceBadge) {
+        coordSourceBadge.textContent = label;
+        coordSourceBadge.className = `coord-source-pill ${isExact ? 'exact' : 'fallback'}`;
+      }
+      if (pickerMarker) pickerMarker.setLatLng([lat, lng]);
+      if (pickerMap && moveMap) pickerMap.setView([lat, lng], Math.max(pickerMap.getZoom(), 15));
+    };
+
+    const reverseGeocode = async (lat, lng, force = false) => {
+      const res = await CivicAPI.geocodeReverse(lat, lng);
+      if (res.ok && res.data && res.data.found && res.data.address) {
+        const shortAddr = res.data.address.split(',').slice(0, 3).map((s) => s.trim()).join(', ');
+        if (force || !locationEl.value.trim()) {
+          locationEl.value = shortAddr;
+          setFieldError(locationEl, 'locationError', '');
+          checkDuplicate();
         }
+        if (gpsStatus) { gpsStatus.className = 'gps-status success'; gpsStatus.textContent = `Pinned: ${shortAddr}`; }
+      } else if (gpsStatus) {
+        gpsStatus.className = 'gps-status warn';
+        gpsStatus.textContent = `Coordinates set (${lat.toFixed(4)}, ${lng.toFixed(4)}). Reverse geocoding unavailable; enter street manually.`;
       }
     };
 
-    // Live duplicate detection checker (SQLite-backed with local fallback)
+    const forwardGeocode = async (silent = false) => {
+      const q = [locationEl.value.trim(), landmarkEl ? landmarkEl.value.trim() : ''].filter(Boolean).join(', ');
+      if (q.length < 3) { if (!silent) CivicUI.toast('Enter at least 3 characters of address first.', 'warning'); return; }
+      if (geocodeBtn) { geocodeBtn.disabled = true; geocodeBtn.textContent = '...'; }
+      const res = await CivicAPI.geocodeSearch(q);
+      if (geocodeBtn) { geocodeBtn.disabled = false; geocodeBtn.textContent = 'Locate'; }
+      if (res.ok && res.data && res.data.found) {
+        syncCoordUi(res.data.lng, res.data.lat, 'Geocoded Pin', true, true);
+        if (gpsStatus) { gpsStatus.className = 'gps-status success'; gpsStatus.textContent = `Matched coordinates: ${res.data.lat.toFixed(4)}, ${res.data.lng.toFixed(4)}`; }
+        if (!silent) CivicUI.toast('Map pin moved to address.', 'success');
+      } else if (!silent) {
+        if (gpsStatus) { gpsStatus.className = 'gps-status warn'; gpsStatus.textContent = 'Could not locate address automatically. Drag the pin manually.'; }
+        CivicUI.toast('Geocoder returned no match — drag the pin manually.', 'warning');
+      }
+    };
+
+    if (document.getElementById('locationPickerMap') && typeof window.L !== 'undefined') {
+      pickerMap = L.map('locationPickerMap').setView([DEFAULT_COORDS[1], DEFAULT_COORDS[0]], 12);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(pickerMap);
+      pickerMarker = L.marker([DEFAULT_COORDS[1], DEFAULT_COORDS[0]], { draggable: true }).addTo(pickerMap);
+      setTimeout(() => pickerMap.invalidateSize(), 150);
+
+      pickerMarker.on('dragend', async () => {
+        const p = pickerMarker.getLatLng();
+        syncCoordUi(p.lng, p.lat, 'Map Pin (Exact)', true, false);
+        await reverseGeocode(p.lat, p.lng, true);
+      });
+      pickerMap.on('click', async (ev) => {
+        syncCoordUi(ev.latlng.lng, ev.latlng.lat, 'Map Pin (Exact)', true, false);
+        await reverseGeocode(ev.latlng.lat, ev.latlng.lng, true);
+      });
+      window.addEventListener('resize', () => pickerMap.invalidateSize());
+    }
+
+    const onManualLatLng = () => {
+      const lat = Number(inputLat.value);
+      const lng = Number(inputLng.value);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+        syncCoordUi(lng, lat, 'Manual Coords', true, true);
+      }
+    };
+    if (inputLat) inputLat.addEventListener('change', onManualLatLng);
+    if (inputLng) inputLng.addEventListener('change', onManualLatLng);
+    if (geocodeBtn) geocodeBtn.addEventListener('click', () => forwardGeocode(false));
+
+    if (gpsBtn) {
+      gpsBtn.addEventListener('click', () => {
+        if (!navigator.geolocation) {
+          CivicUI.toast('Geolocation is unavailable in this browser. Drag the pin or click Locate.', 'warning');
+          return;
+        }
+        gpsBtn.disabled = true;
+        gpsBtn.textContent = 'Locating...';
+        if (gpsStatus) { gpsStatus.className = 'gps-status'; gpsStatus.textContent = 'Requesting high-accuracy device GPS...'; }
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            syncCoordUi(pos.coords.longitude, pos.coords.latitude, 'GPS Exact', true, true);
+            gpsBtn.disabled = false;
+            gpsBtn.classList.add('captured');
+            gpsBtn.textContent = 'GPS Pinned';
+            await reverseGeocode(pos.coords.latitude, pos.coords.longitude, !locationEl.value.trim());
+            CivicUI.toast('GPS location captured and pinned.', 'success');
+          },
+          (err) => {
+            gpsBtn.disabled = false;
+            gpsBtn.textContent = 'Use GPS';
+            const msg = err && err.code === 1
+              ? 'GPS permission denied. Click Locate or drag the pin on the map.'
+              : 'GPS unavailable/timed out. Please place the pin manually.';
+            if (gpsStatus) { gpsStatus.className = 'gps-status warn'; gpsStatus.textContent = msg; }
+            CivicUI.toast(msg, 'warning');
+          },
+          { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+        );
+      });
+    }
+
+    // Live duplicate detection
     const checkDuplicate = async () => {
       if (!dupAlert) return;
       const cat = categoryEl.value;
       const loc = locationEl.value.trim();
-
-      if (!cat || loc.length < 4) {
-        matchedDuplicateId = null;
-        dupAlert.classList.remove('visible');
-        return;
-      }
-
-      const match = await CivicStore.findDuplicateAsync(cat, loc);
-      if (!match) {
-        matchedDuplicateId = null;
-        dupAlert.classList.remove('visible');
-        return;
-      }
-
+      if (!cat || loc.length < 4) { matchedDuplicateId = null; dupAlert.classList.remove('visible'); return; }
+      const res = await CivicAPI.findDuplicates(cat, loc);
+      const match = res.ok && res.data && res.data.matches && res.data.matches[0];
+      if (!match) { matchedDuplicateId = null; dupAlert.classList.remove('visible'); return; }
       matchedDuplicateId = match.id;
       dupTitle.textContent = `Similar issue already reported nearby: ${match.title} (${match.id})`;
-      dupMeta.textContent = `${match.location} • ${match.upvotes} upvote${match.upvotes === 1 ? '' : 's'} • Priority: ${match.priority}. Upvote it instead of creating a duplicate?`;
+      dupMeta.textContent = `${match.location} • ${match.upvotes} upvotes • Priority: ${match.priority}. Upvote instead of duplicating?`;
       if (dupTrackLink) dupTrackLink.href = `track.html?id=${encodeURIComponent(match.id)}`;
-      if (dupUpvoteBtn) {
-        dupUpvoteBtn.disabled = false;
-        dupUpvoteBtn.textContent = `Upvote (+1)`;
-      }
+      if (dupUpvoteBtn) { dupUpvoteBtn.disabled = false; dupUpvoteBtn.textContent = 'Upvote (+1)'; }
       dupAlert.classList.add('visible');
     };
 
     if (dupUpvoteBtn) {
       dupUpvoteBtn.addEventListener('click', async () => {
         if (!matchedDuplicateId) return;
-        const result = await CivicStore.upvoteComplaintAsync(matchedDuplicateId);
-        if (!result) return;
-        const { complaint, escalated } = result;
-        dupMeta.textContent = `${complaint.location} • ${complaint.upvotes} upvotes • Priority: ${complaint.priority}. Thank you for backing this report!`;
+        const res = await CivicAPI.upvote(matchedDuplicateId);
+        if (!res.ok || !res.data) { CivicUI.toast(res.error || 'Could not upvote right now.', 'error'); return; }
+        const { complaint, escalated } = res.data;
+        dupMeta.textContent = `${complaint.location} • ${complaint.upvotes} upvotes • Priority: ${complaint.priority}. Thank you!`;
         dupUpvoteBtn.disabled = true;
         dupUpvoteBtn.textContent = `Upvoted (${complaint.upvotes})`;
-        if (escalated) {
-          CivicUI.toast(`Upvoted ${complaint.id}! Reached ${complaint.upvotes} votes — priority auto-escalated to ${complaint.priority}.`, 'success');
-        } else {
-          CivicUI.toast(`Upvoted ${complaint.id} (+1). Total upvotes: ${complaint.upvotes}.`, 'success');
-        }
+        if (window.CivicMotion) window.CivicMotion.pop(dupUpvoteBtn);
+        CivicUI.toast(escalated ? `Priority auto-escalated to ${complaint.priority}!` : `Upvoted ${complaint.id} (+1).`, 'success');
       });
     }
 
-    // GPS Location Picker
-    const resetGpsUi = () => {
-      capturedCoords = null;
-      if (gpsBtn) {
-        gpsBtn.classList.remove('captured');
-        gpsBtn.disabled = false;
-        gpsBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/><circle cx="12" cy="12" r="8"/></svg> Use GPS';
-      }
-      if (gpsStatus) {
-        gpsStatus.className = 'gps-status';
-        gpsStatus.textContent = 'Optional: click Use GPS to pin exact map coordinates.';
-      }
-    };
-
-    if (gpsBtn) {
-      gpsBtn.addEventListener('click', () => {
-        if (!navigator.geolocation) {
-          capturedCoords = [...CivicStore.DEFAULT_COORDS];
-          if (gpsStatus) {
-            gpsStatus.className = 'gps-status warn';
-            gpsStatus.textContent = `Geolocation unavailable. Using central city coordinates (${capturedCoords[1].toFixed(4)}, ${capturedCoords[0].toFixed(4)}).`;
-          }
-          CivicUI.toast('GPS not supported in this browser; using default city coordinates.', 'warning');
-          return;
-        }
-
-        gpsBtn.disabled = true;
-        gpsBtn.textContent = 'Locating...';
-        if (gpsStatus) {
-          gpsStatus.className = 'gps-status';
-          gpsStatus.textContent = 'Requesting device GPS coordinates...';
-        }
-
-        navigator.geolocation.getCurrentPosition(
-          (pos) => {
-            const lat = Number(pos.coords.latitude.toFixed(5));
-            const lng = Number(pos.coords.longitude.toFixed(5));
-            capturedCoords = [lng, lat];
-            gpsBtn.disabled = false;
-            gpsBtn.classList.add('captured');
-            gpsBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M20 6 9 17l-5-5"/></svg> GPS Pinned';
-            if (gpsStatus) {
-              gpsStatus.className = 'gps-status success';
-              gpsStatus.textContent = `Coordinates captured: ${lat.toFixed(4)}, ${lng.toFixed(4)}`;
-            }
-            if (!locationEl.value.trim()) {
-              locationEl.value = `GPS Pin (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
-              setFieldError(locationEl, 'locationError', '');
-              checkDuplicate();
-            }
-            CivicUI.toast('Exact GPS coordinates captured for map pinning.', 'success');
-          },
-          () => {
-            capturedCoords = [...CivicStore.DEFAULT_COORDS];
-            gpsBtn.disabled = false;
-            gpsBtn.classList.remove('captured');
-            gpsBtn.innerHTML = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/><circle cx="12" cy="12" r="8"/></svg> Use GPS';
-            if (gpsStatus) {
-              gpsStatus.className = 'gps-status warn';
-              gpsStatus.textContent = `Location access denied. Defaulting to central city pin (${capturedCoords[1].toFixed(4)}, ${capturedCoords[0].toFixed(4)}).`;
-            }
-            CivicUI.toast('GPS permission denied — falling back to central New Delhi coordinates.', 'warning');
-          },
-          { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
-        );
-      });
-    }
-
-    // Wire form listeners
-    if (categoryEl) {
-      categoryEl.addEventListener('change', () => {
-        refreshTriageHints();
-        checkDuplicate();
-        if (categoryEl.value) setFieldError(categoryEl, 'categoryError', '');
-      });
-    }
-
-    if (descriptionEl && charCount) {
-      const updateCount = () => {
-        const len = descriptionEl.value.length;
-        charCount.textContent = `${len} / ${MAX_CHARS}`;
-        charCount.classList.toggle('warn', len >= MAX_CHARS - 50);
-        if (len >= MIN_CHARS) setFieldError(descriptionEl, 'descriptionError', '');
-        refreshTriageHints();
-      };
-      descriptionEl.addEventListener('input', updateCount);
-      updateCount();
-    }
-
-    let dupTimer = null;
-    if (locationEl) {
-      locationEl.addEventListener('input', () => {
-        if (locationEl.value.trim().length >= 4) setFieldError(locationEl, 'locationError', '');
-        clearTimeout(dupTimer);
-        dupTimer = setTimeout(checkDuplicate, 220);
-      });
-    }
-
-    // Image Preview & Validation
+    // Photo compression + EXIF strip
     const clearImage = () => {
-      uploadedDataUrl = null;
+      compressedPhotoFile = null;
       if (imageEl) imageEl.value = '';
       if (previewWrap) previewWrap.classList.remove('visible');
       if (previewImg) previewImg.src = '';
     };
-
-    const handleFile = (file) => {
+    const handleFile = async (file) => {
       if (!file) return;
       const errEl = document.getElementById('imageError');
-      if (!file.type.startsWith('image/')) {
-        if (errEl) {
-          errEl.textContent = 'Please upload a valid image file (PNG, JPG, or WebP).';
-          errEl.classList.add('visible');
-        }
+      try {
+        const result = await compressAndStripExif(file);
+        compressedPhotoFile = result.file;
+        if (errEl) { errEl.textContent = ''; errEl.classList.remove('visible'); }
+        previewImg.src = result.previewUrl;
+        previewName.textContent = file.name;
+        previewSize.textContent = `${(result.size / 1024).toFixed(0)} KB • EXIF stripped`;
+        previewWrap.classList.add('visible');
+      } catch (err) {
         clearImage();
-        return;
+        if (errEl) { errEl.textContent = err.message; errEl.classList.add('visible'); }
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        if (errEl) {
-          errEl.textContent = 'Image must be 2 MB or smaller.';
-          errEl.classList.add('visible');
-        }
-        clearImage();
-        return;
-      }
-      if (errEl) {
-        errEl.textContent = '';
-        errEl.classList.remove('visible');
-      }
-
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        uploadedDataUrl = ev.target.result;
-        if (previewImg) previewImg.src = uploadedDataUrl;
-        if (previewName) previewName.textContent = file.name;
-        if (previewSize) previewSize.textContent = `${(file.size / 1024).toFixed(0)} KB • Attached`;
-        if (previewWrap) previewWrap.classList.add('visible');
-      };
-      reader.readAsDataURL(file);
     };
-
     if (uploadZone && imageEl) {
       uploadZone.addEventListener('click', () => imageEl.click());
-      uploadZone.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          imageEl.click();
-        }
-      });
       imageEl.addEventListener('change', () => handleFile(imageEl.files[0]));
+      uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('dragover'); });
+      uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+      uploadZone.addEventListener('drop', (e) => { e.preventDefault(); uploadZone.classList.remove('dragover'); if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
+    }
+    if (removeImgBtn) removeImgBtn.addEventListener('click', clearImage);
 
-      ['dragenter', 'dragover'].forEach((evtName) => {
-        uploadZone.addEventListener(evtName, (e) => {
-          e.preventDefault();
-          uploadZone.classList.add('dragover');
-        });
+    // Wire listeners
+    categoryEl.addEventListener('change', () => { refreshHints(); checkDuplicate(); setFieldError(categoryEl, 'categoryError', ''); });
+    descriptionEl.addEventListener('input', () => {
+      if (charCount) charCount.textContent = `${descriptionEl.value.length} / 2000`;
+      refreshHints();
+      if (descriptionEl.value.trim().length >= 20) setFieldError(descriptionEl, 'descriptionError', '');
+    });
+    let dupTimer = null;
+    locationEl.addEventListener('input', () => {
+      if (locationEl.value.trim().length >= 4) setFieldError(locationEl, 'locationError', '');
+      clearTimeout(dupTimer);
+      dupTimer = setTimeout(checkDuplicate, 250);
+    });
+
+    // URL Auto-Fill support
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('category')) categoryEl.value = params.get('category');
+    if (params.get('location')) locationEl.value = params.get('location');
+    if (params.get('description')) descriptionEl.value = params.get('description').slice(0, 2000);
+    if (params.get('category') || params.get('location') || params.get('description')) {
+      refreshHints();
+      if (charCount) charCount.textContent = `${descriptionEl.value.length} / 2000`;
+      if (params.get('location')) forwardGeocode(true);
+      checkDuplicate();
+    }
+
+    // Copy ID & Receipt (.txt)
+    const copyIdBtn = document.getElementById('copyIdBtn');
+    const dlReceiptBtn = document.getElementById('downloadReceiptBtn');
+    if (copyIdBtn) {
+      copyIdBtn.addEventListener('click', async () => {
+        if (!lastCreatedComplaint) return;
+        try { await navigator.clipboard.writeText(lastCreatedComplaint.id); } catch {}
+        if (window.CivicMotion) window.CivicMotion.pop(copyIdBtn);
+        CivicUI.toast(`Copied ${lastCreatedComplaint.id} to clipboard.`, 'success');
       });
-      ['dragleave', 'drop'].forEach((evtName) => {
-        uploadZone.addEventListener(evtName, (e) => {
-          e.preventDefault();
-          uploadZone.classList.remove('dragover');
-        });
-      });
-      uploadZone.addEventListener('drop', (e) => {
-        const file = e.dataTransfer && e.dataTransfer.files ? e.dataTransfer.files[0] : null;
-        handleFile(file);
+    }
+    if (dlReceiptBtn) {
+      dlReceiptBtn.addEventListener('click', () => {
+        if (lastCreatedComplaint) CivicUI.downloadReceiptTxt(lastCreatedComplaint);
       });
     }
 
-    if (removeImgBtn) {
-      removeImgBtn.addEventListener('click', () => {
-        clearImage();
-        CivicUI.toast('Uploaded preview removed.', 'info');
-      });
-    }
-
+    // Reset handler
     form.addEventListener('reset', () => {
       setTimeout(() => {
-        setFieldError(categoryEl, 'categoryError', '');
-        setFieldError(descriptionEl, 'descriptionError', '');
-        setFieldError(locationEl, 'locationError', '');
-        const imgErr = document.getElementById('imageError');
-        if (imgErr) {
-          imgErr.textContent = '';
-          imgErr.classList.remove('visible');
-        }
+        capturedCoords = null;
+        coordSource = 'Default City Fallback';
+        if (coordReadout) coordReadout.textContent = `${DEFAULT_COORDS[1].toFixed(5)}, ${DEFAULT_COORDS[0].toFixed(5)}`;
+        if (coordSourceBadge) { coordSourceBadge.textContent = 'Default City Fallback'; coordSourceBadge.className = 'coord-source-pill fallback'; }
+        if (pickerMarker) pickerMarker.setLatLng([DEFAULT_COORDS[1], DEFAULT_COORDS[0]]);
+        if (charCount) charCount.textContent = '0 / 2000';
         clearImage();
-        resetGpsUi();
         if (dupAlert) dupAlert.classList.remove('visible');
-        matchedDuplicateId = null;
-        if (charCount) {
-          charCount.textContent = `0 / ${MAX_CHARS}`;
-          charCount.classList.remove('warn');
-        }
-        refreshTriageHints();
+        refreshHints();
       }, 0);
     });
 
-    // Auto-fill from AI Assistant URL Query Parameters (?category=...&location=...&description=...)
-    const params = new URLSearchParams(window.location.search);
-    let prefilled = false;
-    const pCat = params.get('category');
-    const pLoc = params.get('location');
-    const pDesc = params.get('description');
-
-    if (pCat && Array.from(categoryEl.options).some((opt) => opt.value === pCat)) {
-      categoryEl.value = pCat;
-      prefilled = true;
-    }
-    if (pLoc) {
-      locationEl.value = pLoc;
-      prefilled = true;
-    }
-    if (pDesc) {
-      descriptionEl.value = pDesc.slice(0, MAX_CHARS);
-      if (charCount) charCount.textContent = `${descriptionEl.value.length} / ${MAX_CHARS}`;
-      prefilled = true;
-    }
-    if (prefilled) {
-      refreshTriageHints();
-      checkDuplicate();
-      CivicUI.toast('Complaint form pre-filled from AI Civic Assistant.', 'success');
-    }
-
-    // Submit Validation & Creation
-    form.addEventListener('submit', (e) => {
+    // Submit complaint
+    form.addEventListener('submit', async (e) => {
       e.preventDefault();
-
-      const catOk = setFieldError(
-        categoryEl,
-        'categoryError',
-        categoryEl.value ? '' : 'Please select a complaint category.'
-      );
-
+      const catOk = setFieldError(categoryEl, 'categoryError', categoryEl.value ? '' : 'Please select a complaint category.');
       const descVal = descriptionEl.value.trim();
-      let descMsg = '';
-      if (!descVal) descMsg = 'Please describe the civic issue.';
-      else if (descVal.length < MIN_CHARS) descMsg = `Please provide at least ${MIN_CHARS} characters for accurate triage.`;
-      const descOk = setFieldError(descriptionEl, 'descriptionError', descMsg);
-
+      const descOk = setFieldError(descriptionEl, 'descriptionError', !descVal ? 'Please describe the issue.' : descVal.length < 20 ? 'Please write at least 20 characters for accurate 4-agent triage.' : '');
       const locVal = locationEl.value.trim();
-      let locMsg = '';
-      if (!locVal) locMsg = 'Please enter the street, sector, or area name.';
-      else if (locVal.length < 4) locMsg = 'Please enter a more specific location (at least 4 characters).';
-      const locOk = setFieldError(locationEl, 'locationError', locMsg);
-
-      if (!catOk || !descOk || !locOk) {
-        CivicUI.toast('Please correct the highlighted fields before submitting.', 'error');
-        const firstInvalid = form.querySelector('.is-invalid');
-        if (firstInvalid) firstInvalid.focus();
+      const locOk = setFieldError(locationEl, 'locationError', locVal.length >= 4 ? '' : 'Please enter a valid street or area name.');
+      const consentOk = setFieldError(consentEl, 'consentError', consentEl.checked ? '' : 'Please acknowledge the Privacy Notice before submitting.');
+      if (!catOk || !descOk || !locOk || !consentOk) {
+        CivicUI.toast('Please fix the highlighted fields.', 'error');
         return;
       }
 
-      const originalHtml = submitBtn.innerHTML;
       submitBtn.disabled = true;
-      submitBtn.textContent = 'Running 4-Agent AI Triage...';
+      submitBtn.textContent = 'Running 4-Agent Triage...';
 
-      CivicStore.addComplaintAsync({
+      // Upload EXIF-stripped photo first if present
+      let photoId = null;
+      if (compressedPhotoFile) {
+        const upRes = await CivicAPI.uploadPhoto(compressedPhotoFile);
+        if (!upRes.ok || !upRes.data) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Submit Complaint';
+          const imgErr = document.getElementById('imageError');
+          if (imgErr) { imgErr.textContent = upRes.error || 'Photo upload rejected by server.'; imgErr.classList.add('visible'); }
+          return;
+        }
+        photoId = upRes.data.photoId;
+      }
+
+      const finalCoords = capturedCoords || DEFAULT_COORDS;
+      const res = await CivicAPI.createComplaint({
         category: categoryEl.value,
         description: descVal,
         location: locVal,
-        landmark: landmarkEl ? landmarkEl.value : '',
-        coords: capturedCoords || CivicStore.DEFAULT_COORDS,
-        evidenceDataUrl: uploadedDataUrl
-      }).then((created) => {
-        submitBtn.disabled = false;
-        submitBtn.innerHTML = originalHtml;
-
-        document.getElementById('confirmComplaintId').textContent = created.id;
-        document.getElementById('confirmCategory').textContent = created.category;
-        document.getElementById('confirmPrioritySla').innerHTML = `${CivicUI.getPriorityBadge(created.priority)} <span style="font-size:0.82rem;color:var(--text-secondary);margin-left:4px;">${created.slaHours}h SLA</span>`;
-        document.getElementById('confirmDepartment').textContent = created.department;
-        document.getElementById('confirmLocation').textContent = `${created.location} (${created.coords[1].toFixed(4)}, ${created.coords[0].toFixed(4)})`;
-        const trackLink = document.getElementById('confirmTrackLink');
-        if (trackLink) trackLink.href = `track.html?id=${encodeURIComponent(created.id)}`;
-
-        form.reset();
-        CivicUI.openModal('confirmationModal');
-        const hitlNote = created.hitlRequired ? ' • Flagged for HITL review' : '';
-        CivicUI.toast(`Complaint ${created.id} registered (${created.priority} • ${created.slaHours}h SLA${hitlNote}).`, 'success');
+        landmark: landmarkEl ? landmarkEl.value.trim() : '',
+        coords: finalCoords,
+        contactPrivate: contactEl ? contactEl.value.trim() : '',
+        consentAccepted: consentEl.checked,
+        photoId
       });
+
+      submitBtn.disabled = false;
+      submitBtn.textContent = 'Submit Complaint';
+
+      if (!res.ok || !res.data) {
+        CivicUI.toast(res.error || 'Failed to submit complaint.', 'error');
+        return;
+      }
+
+      const created = res.data;
+      lastCreatedComplaint = created;
+      document.getElementById('confirmComplaintId').textContent = created.id;
+      document.getElementById('confirmCategory').textContent = created.category;
+      document.getElementById('confirmPrioritySla').innerHTML = `${CivicUI.getPriorityBadge(created.priority)} <span style="font-size:0.82rem;margin-left:4px;">${created.slaHours}h SLA</span>`;
+      document.getElementById('confirmDepartment').textContent = created.department;
+      document.getElementById('confirmLocation').textContent = `${created.location} (${created.coords[1].toFixed(4)}, ${created.coords[0].toFixed(4)} • ${capturedCoords ? coordSource : 'Default City Fallback'})`;
+      document.getElementById('confirmTrackLink').href = `track.html?id=${encodeURIComponent(created.id)}`;
+      document.getElementById('confirmEmergencyBar').style.display = created.emergencyBanner ? 'flex' : 'none';
+      document.getElementById('confirmGovtIdWarn').style.display = created.govtIdWarning ? 'block' : 'none';
+
+      if (window.CivicMotion) window.CivicMotion.pop(submitBtn);
+      form.reset();
+      CivicUI.openModal('confirmationModal');
+      CivicUI.toast(`Complaint ${created.id} registered!`, 'success');
     });
   }
 
   /* ------------------------------------------------------------------------
-     3. Complaint Tracking Page (track.html)
+     5. Track Complaint Page (track.html — strictly PII masked)
      ------------------------------------------------------------------------ */
-  function initTrackingPage() {
+  async function initTrackingPage() {
     const form = document.getElementById('trackForm');
     if (!form) return;
 
     const input = document.getElementById('trackIdInput');
     const resultArea = document.getElementById('trackResultArea');
-    const sampleContainer = document.getElementById('sampleIdChips');
+    const chips = document.getElementById('sampleIdChips');
 
-    if (sampleContainer) {
-      const sampleIds = CivicStore.getComplaints().slice(0, 4).map((c) => c.id);
-      sampleContainer.innerHTML = sampleIds
-        .map((id) => `<button type="button" class="chip-btn" data-sample-id="${CivicUI.escapeHtml(id)}">${CivicUI.escapeHtml(id)}</button>`)
-        .join('') +
-        `<button type="button" class="chip-btn" data-sample-id="SCG-2026-9999" title="Test unknown ID outcome">SCG-2026-9999</button>`;
-
-      sampleContainer.querySelectorAll('[data-sample-id]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const val = btn.getAttribute('data-sample-id');
-          input.value = val;
-          runLookup(val);
-        });
+    const listRes = await CivicAPI.listComplaints();
+    if (chips && listRes.ok && listRes.data && listRes.data.complaints) {
+      const sample = ['SCG-2026-1042', 'SCG-2026-1048', 'SCG-2026-1046', 'SCG-2026-9999'];
+      chips.innerHTML = sample.map((id) => `<button type="button" class="chip-btn" data-sample-id="${id}">${id}</button>`).join('');
+      chips.querySelectorAll('[data-sample-id]').forEach((b) => {
+        b.addEventListener('click', () => { input.value = b.getAttribute('data-sample-id'); runLookup(input.value); });
       });
     }
 
     const renderEmpty = () => {
-      resultArea.innerHTML = `
-        <div class="state-box">
-          <div class="state-box-icon">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          </div>
-          <h3>Enter a Complaint ID to view live status</h3>
-          <p>Select one of the quick lookup IDs above or enter the Tracking ID received when registering a complaint.</p>
-          <a href="complaint.html" class="btn btn-secondary btn-sm">Register a Complaint</a>
-        </div>
-      `;
+      resultArea.innerHTML = `<div class="state-box"><h3>Enter a Complaint ID (SCG-YYYY-NNNN)</h3><p>Example: <code>SCG-2026-1042</code>. Personal contact details are strictly masked on public tracking.</p></div>`;
+    };
+    const renderNotFound = (q) => {
+      resultArea.innerHTML = `<div class="state-box"><div class="state-box-icon error"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6m0-6 6 6"/></svg></div><h3>Ticket Not Found</h3><p>No complaint matched <strong>${CivicUI.escapeHtml(q.toUpperCase())}</strong>. Check the format <code>SCG-YYYY-NNNN</code> (example: <code>SCG-2026-1042</code>).</p><button type="button" class="btn btn-primary btn-sm" id="tryExampleTrackBtn">Try SCG-2026-1042</button></div>`;
+      const b = document.getElementById('tryExampleTrackBtn');
+      if (b) b.addEventListener('click', () => { input.value = 'SCG-2026-1042'; runLookup('SCG-2026-1042'); });
     };
 
-    const renderNotFound = (query) => {
-      resultArea.innerHTML = `
-        <div class="state-box">
-          <div class="state-box-icon error">
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6m0-6 6 6"/></svg>
-          </div>
-          <h3>No Record Found</h3>
-          <p>No complaint matched <strong>${CivicUI.escapeHtml(query.toUpperCase())}</strong>. Please verify the ID format (example: <code>SCG-2026-1047</code>).</p>
-          <div style="display:flex;gap:0.75rem;justify-content:center;flex-wrap:wrap;">
-            <button type="button" class="btn btn-primary btn-sm" id="tryKnownIdBtn">Try SCG-2026-1047</button>
-            <a href="assistant.html" class="btn btn-secondary btn-sm">Ask AI Civic Assistant</a>
-          </div>
-        </div>
-      `;
-      const btn = document.getElementById('tryKnownIdBtn');
-      if (btn) {
-        btn.addEventListener('click', () => {
-          input.value = 'SCG-2026-1047';
-          runLookup('SCG-2026-1047');
-        });
-      }
-    };
-
-    const renderRatingWidget = (c) => {
+    const renderRating = (c) => {
       if (c.status !== 'Resolved') return '';
-
       if (c.rating && c.rating.score) {
-        const stars = '★'.repeat(c.rating.score) + '☆'.repeat(5 - c.rating.score);
-        return `
-          <div class="rating-card">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem;flex-wrap:wrap;">
-              <strong style="font-size:0.95rem;">Citizen Satisfaction Rating</strong>
-              <span style="color:#f59e0b;font-size:1.15rem;letter-spacing:1px;" aria-label="${c.rating.score} out of 5 stars">${stars}</span>
-            </div>
-            <p style="font-size:0.86rem;color:var(--text-secondary);margin-top:0.35rem;">
-              ${c.rating.feedback ? `"${CivicUI.escapeHtml(c.rating.feedback)}"` : 'Thank you for rating the resolution.'}
-            </p>
-            <div style="margin-top:0.65rem;">
-              <button type="button" class="btn btn-secondary btn-sm" id="editRatingBtn">Update Rating</button>
-            </div>
-          </div>
-        `;
+        return `<div class="rating-card"><strong>Citizen Rating:</strong> <span style="color:#f59e0b;font-size:1.1rem;">${'★'.repeat(c.rating.score)}${'☆'.repeat(5 - c.rating.score)}</span> (${c.rating.score}/5)</div>`;
       }
-
-      return `
-        <div class="rating-card" id="ratingWidgetCard">
-          <strong style="font-size:0.96rem;">Rate Resolution Quality</strong>
-          <p style="font-size:0.83rem;color:var(--text-secondary);margin-top:2px;">Help us improve municipal service by rating how well this issue was resolved.</p>
-          <div class="star-rating" role="radiogroup" aria-label="Rate from 1 to 5 stars">
-            ${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star-btn" data-star="${n}" aria-label="${n} star${n > 1 ? 's' : ''}">★</button>`).join('')}
-          </div>
-          <textarea id="ratingFeedbackInput" class="form-control" rows="2" placeholder="Optional short feedback..." style="min-height:70px;margin-bottom:0.75rem;"></textarea>
-          <button type="button" class="btn btn-primary btn-sm" id="submitRatingBtn" disabled>Submit Feedback</button>
-        </div>
-      `;
-    };
-
-    const bindRatingHandlers = (c) => {
-      const editBtn = document.getElementById('editRatingBtn');
-      if (editBtn) {
-        editBtn.addEventListener('click', () => {
-          const temp = { ...c, rating: null };
-          const container = editBtn.closest('.rating-card');
-          if (container) {
-            container.outerHTML = renderRatingWidget(temp);
-            bindRatingHandlers(c);
-          }
-        });
-        return;
-      }
-
-      const submitBtn = document.getElementById('submitRatingBtn');
-      const feedbackEl = document.getElementById('ratingFeedbackInput');
-      if (!submitBtn) return;
-
-      let selected = 0;
-      const stars = document.querySelectorAll('[data-star]');
-      stars.forEach((btn) => {
-        btn.addEventListener('click', () => {
-          selected = Number(btn.getAttribute('data-star'));
-          stars.forEach((s) => {
-            s.classList.toggle('active', Number(s.getAttribute('data-star')) <= selected);
-          });
-          submitBtn.disabled = false;
-        });
-      });
-
-      submitBtn.addEventListener('click', async () => {
-        if (selected < 1) return;
-        submitBtn.disabled = true;
-        const updated = await CivicStore.submitRatingAsync(c.id, selected, feedbackEl ? feedbackEl.value : '');
-        if (updated) {
-          CivicUI.toast(`Thank you! Submitted ${selected}-star rating for ${c.id}.`, 'success');
-          renderComplaint(updated);
-        }
-      });
+      return `<div class="rating-card"><strong>Rate Resolution Quality</strong><div class="star-rating">${[1,2,3,4,5].map((n) => `<button type="button" class="star-btn" data-star="${n}">★</button>`).join('')}</div><textarea id="ratingFeedbackInput" class="form-control" rows="2" placeholder="Optional feedback..." style="min-height:66px;margin-bottom:0.65rem;"></textarea><button type="button" class="btn btn-primary btn-sm" id="submitRatingBtn" disabled>Submit Rating</button></div>`;
     };
 
     const renderComplaint = (c) => {
-      const timelineHtml = c.timeline
-        .map((step) => {
-          const stateCls = step.done ? 'done' : step.current ? 'current' : '';
-          const checkIcon = step.done
-            ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>'
-            : '';
-          return `
-            <li class="timeline-item ${stateCls}">
-              <span class="timeline-marker">${checkIcon}</span>
-              <div class="timeline-title">${CivicUI.escapeHtml(step.step)}</div>
-              <div class="timeline-date">${step.date ? CivicUI.formatDate(step.date, true) : 'Upcoming'}</div>
-              <div class="timeline-note">${CivicUI.escapeHtml(step.note)}</div>
-            </li>
-          `;
-        })
-        .join('');
-
-      const evidenceHtml = c.evidenceDataUrl
-        ? `<div class="evidence-box"><img src="${c.evidenceDataUrl}" alt="Uploaded complaint evidence preview" /></div>`
-        : '';
-
-      const resCallout = c.resolutionNote
-        ? `
-          <div class="resolution-callout">
-            <div class="resolution-callout-label">${c.status === 'Resolved' ? 'Resolution Note' : 'Latest Action Note'}</div>
-            <div>${CivicUI.escapeHtml(c.resolutionNote)}</div>
-          </div>
-        `
-        : '';
+      const timelineHtml = (c.timeline || []).map((st) => `
+        <li class="timeline-item ${st.done ? 'done' : st.current ? 'current' : ''}">
+          <span class="timeline-marker"></span>
+          <div class="timeline-title">${CivicUI.escapeHtml(st.step)}</div>
+          <div class="timeline-date">${st.date ? CivicUI.formatDate(st.date, true) : 'Upcoming'}</div>
+          <div class="timeline-note">${CivicUI.escapeHtml(st.note)}</div>
+        </li>
+      `).join('');
 
       resultArea.innerHTML = `
         <div class="track-result-grid">
           <div class="card">
             <div class="card-header">
-              <div>
-                <div class="table-id" style="font-size:0.86rem;">${CivicUI.escapeHtml(c.id)}</div>
-                <h2 style="font-size:1.22rem;margin-top:0.2rem;">${CivicUI.escapeHtml(c.title)}</h2>
-              </div>
-              <span class="upvote-pill ${(c.upvotes || 1) >= 5 ? 'hot' : ''}" title="Citizen upvotes">▲ ${Number(c.upvotes) || 1}</span>
+              <div><div class="table-id">${CivicUI.escapeHtml(c.id)}</div><h2 style="font-size:1.2rem;margin-top:2px;">${CivicUI.escapeHtml(c.title)}</h2></div>
+              <span class="upvote-pill ${(c.upvotes || 1) >= 5 ? 'hot' : ''}">▲ ${Number(c.upvotes) || 1}</span>
             </div>
             <div class="card-body">
-              <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:1rem;">
-                ${CivicUI.getStatusBadge(c.status)}
-                ${CivicUI.getPriorityBadge(c.priority)}
-                ${CivicUI.getSlaBadge(c)}
-                <span class="badge" style="background:var(--bg-surface-alt);color:var(--text-secondary);border-color:var(--border-color);">${CivicUI.escapeHtml(c.category)}</span>
+              <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.9rem;">
+                ${CivicUI.getStatusBadge(c.status)} ${CivicUI.getPriorityBadge(c.priority)} ${CivicUI.getSlaBadge(c.sla)}
+                <span class="badge" style="background:var(--bg-surface-alt);color:var(--text-secondary);">${CivicUI.escapeHtml(c.category)}</span>
               </div>
-
               <p style="color:var(--text-secondary);font-size:0.93rem;">${CivicUI.escapeHtml(c.description)}</p>
-              ${resCallout}
-              ${evidenceHtml}
-
+              ${c.resolutionNote ? `<div class="resolution-callout"><div class="resolution-callout-label">Latest Action / Resolution Note</div><div>${CivicUI.escapeHtml(c.resolutionNote)}</div></div>` : ''}
               <div class="detail-kv-grid">
-                <div class="kv-item">
-                  <div class="kv-label">Location</div>
-                  <div class="kv-value">${CivicUI.escapeHtml(c.location)}</div>
-                </div>
-                <div class="kv-item">
-                  <div class="kv-label">Landmark</div>
-                  <div class="kv-value">${CivicUI.escapeHtml(c.landmark || 'Not provided')}</div>
-                </div>
-                <div class="kv-item">
-                  <div class="kv-label">Assigned Department</div>
-                  <div class="kv-value">${CivicUI.escapeHtml(c.department)}</div>
-                </div>
-                <div class="kv-item">
-                  <div class="kv-label">Assigned Officer</div>
-                  <div class="kv-value">${CivicUI.escapeHtml(c.assignedOfficer || 'Pending assignment')}</div>
-                </div>
-                <div class="kv-item">
-                  <div class="kv-label">SLA Target</div>
-                  <div class="kv-value tabular">${c.slaHours || 48}h (${CivicUI.formatDate(c.slaDeadline, true)})</div>
-                </div>
-                <div class="kv-item">
-                  <div class="kv-label">Submitted On</div>
-                  <div class="kv-value tabular">${CivicUI.formatDate(c.submittedAt)}</div>
-                </div>
+                <div class="kv-item"><div class="kv-label">Location</div><div class="kv-value">${CivicUI.escapeHtml(c.location)}</div></div>
+                <div class="kv-item"><div class="kv-label">Department</div><div class="kv-value">${CivicUI.escapeHtml(c.department)}</div></div>
+                <div class="kv-item"><div class="kv-label">Field Unit</div><div class="kv-value">${CivicUI.escapeHtml(c.assignedUnit || 'Pending assignment')}</div></div>
+                <div class="kv-item"><div class="kv-label">SLA Target</div><div class="kv-value tabular">${c.slaHours || 48}h (${CivicUI.formatDate(c.slaDeadline, true)})</div></div>
               </div>
-
-              ${renderRatingWidget(c)}
+              ${renderRating(c)}
             </div>
           </div>
-
           <div class="card">
-            <div class="card-header">
-              <h3 style="font-size:1.05rem;">Status Timeline</h3>
-              <span style="font-size:0.78rem;color:var(--text-muted);">Updated ${CivicUI.formatDate(c.updatedAt)}</span>
-            </div>
-            <div class="card-body">
-              <ul class="timeline">${timelineHtml}</ul>
-            </div>
+            <div class="card-header"><h3 style="font-size:1.05rem;">Status Timeline</h3></div>
+            <div class="card-body"><ul class="timeline">${timelineHtml}</ul></div>
           </div>
         </div>
       `;
 
-      bindRatingHandlers(c);
-    };
-
-    const runLookup = (raw) => {
-      const q = String(raw || '').trim();
-      if (!q) {
-        input.classList.add('is-invalid');
-        CivicUI.toast('Please enter a Complaint ID to search.', 'warning');
-        renderEmpty();
-        return;
+      const submitBtn = document.getElementById('submitRatingBtn');
+      if (submitBtn) {
+        let score = 0;
+        const stars = document.querySelectorAll('[data-star]');
+        stars.forEach((s) => s.addEventListener('click', () => {
+          score = Number(s.getAttribute('data-star'));
+          stars.forEach((x) => x.classList.toggle('active', Number(x.getAttribute('data-star')) <= score));
+          submitBtn.disabled = false;
+        }));
+        submitBtn.addEventListener('click', async () => {
+          const fb = (document.getElementById('ratingFeedbackInput') || {}).value || '';
+          const r = await CivicAPI.rate(c.id, score, fb);
+          if (r.ok && r.data) { CivicUI.toast('Thank you for your feedback!', 'success'); renderComplaint(r.data); }
+        });
       }
-      input.classList.remove('is-invalid');
-
-      resultArea.innerHTML = `
-        <div class="state-box" style="border-style:solid;">
-          <div class="spinner" style="margin:0 auto 1rem;"></div>
-          <p style="margin:0;">Retrieving complaint record...</p>
-        </div>
-      `;
-
-      setTimeout(async () => {
-        const remote = await CivicAPI.getComplaint(q);
-        const record = remote && remote.id ? remote : CivicStore.findById(q);
-        if (record) renderComplaint(record);
-        else renderNotFound(q);
-      }, 150);
     };
 
-    form.addEventListener('submit', (e) => {
-      e.preventDefault();
-      runLookup(input.value);
-    });
+    const runLookup = async (raw) => {
+      const q = String(raw || '').trim();
+      if (!q) { renderEmpty(); return; }
+      resultArea.innerHTML = `<div class="state-box"><div class="spinner" style="margin:0 auto 0.8rem;"></div><p>Looking up ${CivicUI.escapeHtml(q.toUpperCase())}...</p></div>`;
+      const res = await CivicAPI.trackComplaint(q);
+      if (res.ok && res.data) renderComplaint(res.data);
+      else renderNotFound(q);
+    };
 
-    const params = new URLSearchParams(window.location.search);
-    const idParam = params.get('id');
-    if (idParam) {
-      input.value = idParam;
-      runLookup(idParam);
-    } else {
-      renderEmpty();
-    }
+    form.addEventListener('submit', (e) => { e.preventDefault(); runLookup(input.value); });
+    const idParam = new URLSearchParams(window.location.search).get('id');
+    if (idParam) { input.value = idParam; runLookup(idParam); } else { renderEmpty(); }
   }
 
   document.addEventListener('DOMContentLoaded', async () => {
-    await CivicStore.sync();
-    initHomepageStats();
+    await CivicMeta.load();
+    renderHomeCategories();
+    await refreshHomeStats();
     initCityMap();
     initComplaintForm();
     initTrackingPage();
