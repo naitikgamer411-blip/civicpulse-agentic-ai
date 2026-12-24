@@ -1,0 +1,915 @@
+"""
+SQLite Database Tools for CivicPulse.
+Auto-creates data/civicpulse.db and seeds 12 realistic municipal complaints.
+Provides CRUD, duplicate detection, citizen upvoting, ratings, and KPI queries.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+from tools.sla_tools import (
+    CATEGORY_DEPT_MAP,
+    DEFAULT_COORDS,
+    calculate_sla_deadline,
+    escalate_priority_on_upvote,
+    evaluate_sla_status,
+    hours_from_now_iso,
+    iso_utc,
+    tokenize_location,
+    utc_now,
+)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = PROJECT_ROOT / "data"
+DB_PATH = DATA_DIR / "civicpulse.db"
+
+MONTHLY_TREND_BASE = [
+    {"label": "Jul", "submitted": 42, "resolved": 36},
+    {"label": "Aug", "submitted": 58, "resolved": 49},
+    {"label": "Sep", "submitted": 51, "resolved": 46},
+    {"label": "Oct", "submitted": 47, "resolved": 44},
+    {"label": "Nov", "submitted": 63, "resolved": 57},
+]
+
+
+def _get_connection() -> sqlite3.Connection:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _build_seed_complaints() -> List[Dict[str, Any]]:
+    """Return 12 realistic complaints including 2 Breached and 2 At-Risk SLA items."""
+    return [
+        {
+            "id": "SCG-2026-1048",
+            "title": "Sewage overflow near district school gate",
+            "category": "Drainage",
+            "description": "Open drain has backed up with sewage right beside the primary school entrance, forcing students onto the main carriageway during morning arrival.",
+            "location": "Connaught Place Outer Circle",
+            "landmark": "Near North Market School Gate",
+            "coords": [77.2195, 28.6328],
+            "department": "Stormwater & Drainage",
+            "priority": "Critical",
+            "slaHours": 12,
+            "slaDeadline": hours_from_now_iso(-6),
+            "status": "Pending",
+            "upvotes": 9,
+            "assignedOfficer": "",
+            "resolutionNote": "",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-18),
+            "updatedAt": hours_from_now_iso(-18),
+            "evidenceDataUrl": None,
+            "hitlRequired": True,
+            "hitlReason": "Critical 12h SLA breach requires immediate human supervisor dispatch.",
+            "aiAnalysis": {
+                "recommendedCategory": "Drainage",
+                "confidence": "97%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Stormwater & Drainage",
+                "recommendedPriority": "Critical",
+                "policyCitation": "municipal_sla_policy.md#critical-tier",
+                "summary": "Urgency signals ('sewage', 'school') escalated ticket to a 12-hour Critical SLA.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-18), "note": "Logged via Citizen Portal with high-impact location details.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-17.9), "note": "Classified as Critical (12h SLA) and routed to Stormwater & Drainage.", "done": True},
+                {"step": "Admin Review", "date": None, "note": "Immediate dispatch review required — SLA breached.", "done": False, "current": True},
+                {"step": "Department Action", "date": None, "note": "Pending officer assignment.", "done": False},
+                {"step": "Resolved & Closed", "date": None, "note": "Completion update will appear here.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1047",
+            "title": "Deep pothole slowing evening traffic",
+            "category": "Road and Potholes",
+            "description": "A wide pothole has developed on the left lane close to the pedestrian crossing, making braking dangerous for two-wheelers during peak hours.",
+            "location": "Janpath Road Junction",
+            "landmark": "Opposite Central Bus Shelter",
+            "coords": [77.2182, 28.6215],
+            "department": "Roads & Infrastructure",
+            "priority": "High",
+            "slaHours": 24,
+            "slaDeadline": hours_from_now_iso(-4),
+            "status": "In Progress",
+            "upvotes": 6,
+            "assignedOfficer": "R. Sharma (Zone B)",
+            "resolutionNote": "Cold-mix asphalt unit dispatched; lane cones placed for evening safety.",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-28),
+            "updatedAt": hours_from_now_iso(-3),
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Road and Potholes",
+                "confidence": "96%",
+                "duplicateStatus": "Related nearby: SCG-2026-1039",
+                "recommendedDepartment": "Roads & Infrastructure",
+                "recommendedPriority": "High",
+                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "summary": "Safety hazard terms ('pothole', 'dangerous') and 6 citizen upvotes prioritized this repair.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-28), "note": "Logged with road junction coordinates.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-27.9), "note": "Escalated to High priority (24h SLA).", "done": True},
+                {"step": "Admin Review", "date": hours_from_now_iso(-22), "note": "Assigned to R. Sharma (Zone B).", "done": True},
+                {"step": "Department Action", "date": hours_from_now_iso(-3), "note": "Cold-mix asphalt unit dispatched; lane cones placed for evening safety.", "done": False, "current": True},
+                {"step": "Resolved & Closed", "date": None, "note": "Awaiting post-patch inspection.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1046",
+            "title": "Streetlight outage along park walkway",
+            "category": "Streetlights",
+            "description": "Three consecutive LED streetlight poles along the evening walking stretch are not turning on after sunset.",
+            "location": "Lodhi Garden Perimeter",
+            "landmark": "East Gate Walkway",
+            "coords": [77.2248, 28.5931],
+            "department": "Street Lighting & Power",
+            "priority": "Medium",
+            "slaHours": 48,
+            "slaDeadline": hours_from_now_iso(-96),
+            "status": "Resolved",
+            "upvotes": 4,
+            "assignedOfficer": "A. Verma (Lighting South)",
+            "resolutionNote": "Replaced faulty dusk-to-dawn relay contactor and verified all three poles are lit.",
+            "rating": {"score": 5, "feedback": "Resolved quickly before the weekend. Thank you!", "submittedAt": "2026-12-15T10:15:00Z"},
+            "submittedAt": "2026-12-10T18:55:00Z",
+            "updatedAt": "2026-12-12T16:10:00Z",
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Streetlights",
+                "confidence": "98%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Street Lighting & Power",
+                "recommendedPriority": "Medium",
+                "policyCitation": "municipal_sla_policy.md#medium-tier",
+                "summary": "Matches electrical pole maintenance queue.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": "2026-12-10T18:55:00Z", "note": "Evening visibility issue reported.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": "2026-12-10T18:56:00Z", "note": "Routed to Street Lighting & Power (48h SLA).", "done": True},
+                {"step": "Admin Review", "date": "2026-12-11T09:30:00Z", "note": "Assigned to A. Verma (Lighting South).", "done": True},
+                {"step": "Department Action", "date": "2026-12-12T14:40:00Z", "note": "Faulty relay contactor replaced.", "done": True},
+                {"step": "Resolved & Closed", "date": "2026-12-12T16:10:00Z", "note": "Replaced faulty dusk-to-dawn relay contactor and verified all three poles are lit.", "done": True},
+            ],
+        },
+        {
+            "id": "SCG-2026-1045",
+            "title": "Low drinking water pressure in morning",
+            "category": "Water Supply",
+            "description": "Residential block C has received very low water pressure during the 6 AM to 8 AM supply window for three days.",
+            "location": "Karol Bagh Block C",
+            "landmark": "Behind Community Clinic",
+            "coords": [77.1905, 28.6512],
+            "department": "Water Works",
+            "priority": "High",
+            "slaHours": 24,
+            "slaDeadline": hours_from_now_iso(3.5),
+            "status": "In Progress",
+            "upvotes": 7,
+            "assignedOfficer": "M. Nair (Water Zone W)",
+            "resolutionNote": "Distribution valve inspection underway; temporary tanker stand-by arranged.",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-20.5),
+            "updatedAt": hours_from_now_iso(-4),
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Water Supply",
+                "confidence": "95%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Water Works",
+                "recommendedPriority": "High",
+                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "summary": "Essential utility disruption affecting multiple households.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-20.5), "note": "Submitted with supply timing details.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-20.4), "note": "Classified as High priority (24h SLA).", "done": True},
+                {"step": "Admin Review", "date": hours_from_now_iso(-16), "note": "Assigned to M. Nair (Water Zone W).", "done": True},
+                {"step": "Department Action", "date": hours_from_now_iso(-4), "note": "Distribution valve inspection underway; temporary tanker stand-by arranged.", "done": False, "current": True},
+                {"step": "Resolved & Closed", "date": None, "note": "Awaiting morning flow verification.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1044",
+            "title": "Blocked roadside stormwater drain",
+            "category": "Drainage",
+            "description": "Dry leaves and construction silt have clogged the corner drain grate, raising overflow risk near the bus stop.",
+            "location": "Gole Market Circle",
+            "landmark": "East Corner Crossing",
+            "coords": [77.2044, 28.6335],
+            "department": "Stormwater & Drainage",
+            "priority": "High",
+            "slaHours": 24,
+            "slaDeadline": hours_from_now_iso(5),
+            "status": "Pending",
+            "upvotes": 3,
+            "assignedOfficer": "",
+            "resolutionNote": "",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-19),
+            "updatedAt": hours_from_now_iso(-19),
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Drainage",
+                "confidence": "92%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Stormwater & Drainage",
+                "recommendedPriority": "High",
+                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "summary": "Preventive drainage clearance flagged before peak congestion.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-19), "note": "Citizen logged blockage location.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-18.9), "note": "Recommended Stormwater & Drainage (24h SLA).", "done": True},
+                {"step": "Admin Review", "date": None, "note": "Pending administrator review.", "done": False, "current": True},
+                {"step": "Department Action", "date": None, "note": "Not yet assigned.", "done": False},
+                {"step": "Resolved & Closed", "date": None, "note": "Pending clearance.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1043",
+            "title": "Standing water near metro exit ramp",
+            "category": "Waterlogging",
+            "description": "Water collects near the pedestrian ramp outside Exit Gate 2 after nearby line flushing, making the walkway slippery.",
+            "location": "Rajiv Chowk Sector",
+            "landmark": "Exit Gate 2 Ramp",
+            "coords": [77.2167, 28.6315],
+            "department": "Stormwater & Drainage",
+            "priority": "High",
+            "slaHours": 24,
+            "slaDeadline": hours_from_now_iso(14),
+            "status": "Info Requested",
+            "upvotes": 4,
+            "assignedOfficer": "S. Iyer (Central Squad)",
+            "resolutionNote": "Requested a clear daytime photo to confirm drain grate vs. utility line source.",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-10),
+            "updatedAt": hours_from_now_iso(-2),
+            "evidenceDataUrl": None,
+            "hitlRequired": True,
+            "hitlReason": "No image evidence attached; source ambiguity requires visual verification.",
+            "aiAnalysis": {
+                "recommendedCategory": "Waterlogging",
+                "confidence": "89%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Stormwater & Drainage",
+                "recommendedPriority": "High",
+                "policyCitation": "municipal_sla_policy.md#hitl-rules",
+                "summary": "Location photo requested to distinguish drain overflow vs. pipe leak.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-10), "note": "Submitted without image evidence.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-9.9), "note": "Routed to Stormwater & Drainage (24h SLA).", "done": True},
+                {"step": "Admin Review", "date": hours_from_now_iso(-2), "note": "Requested clearer landmark photo from reporter.", "done": False, "current": True},
+                {"step": "Department Action", "date": None, "note": "On hold pending clarification.", "done": False},
+                {"step": "Resolved & Closed", "date": None, "note": "Pending resolution.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1042",
+            "title": "Overflowing community waste bin",
+            "category": "Garbage",
+            "description": "The roadside waste collection bin near the market lane needs clearance as litter is spilling onto the footpath.",
+            "location": "Mandi House Road",
+            "landmark": "Near Public Library Gate",
+            "coords": [77.2342, 28.6256],
+            "department": "Sanitation & Waste",
+            "priority": "Medium",
+            "slaHours": 48,
+            "slaDeadline": hours_from_now_iso(36),
+            "status": "Pending",
+            "upvotes": 2,
+            "assignedOfficer": "",
+            "resolutionNote": "",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-12),
+            "updatedAt": hours_from_now_iso(-12),
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Garbage",
+                "confidence": "94%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Sanitation & Waste",
+                "recommendedPriority": "Medium",
+                "policyCitation": "municipal_sla_policy.md#medium-tier",
+                "summary": "Routine compactor clearance scheduled inside 48-hour SLA.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-12), "note": "Reported via Citizen Portal.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-11.9), "note": "Suggested Sanitation & Waste (48h SLA).", "done": True},
+                {"step": "Admin Review", "date": None, "note": "Awaiting dispatch slot.", "done": False, "current": True},
+                {"step": "Department Action", "date": None, "note": "Pending assignment.", "done": False},
+                {"step": "Resolved & Closed", "date": None, "note": "Pending clearance.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1041",
+            "title": "Irregular morning garbage pickup",
+            "category": "Garbage",
+            "description": "Door-to-door collection vehicle skipped Lane 4 twice this week causing temporary waste buildup.",
+            "location": "Lajpat Nagar Sector 2",
+            "landmark": "Lane 4 Corner Shop",
+            "coords": [77.2432, 28.5677],
+            "department": "Sanitation & Waste",
+            "priority": "Low",
+            "slaHours": 72,
+            "slaDeadline": "2026-11-27T09:45:00Z",
+            "status": "Resolved",
+            "upvotes": 3,
+            "assignedOfficer": "P. Kulkarni (Sanitation S)",
+            "resolutionNote": "Route supervisor updated driver checklist and confirmed daily 7:30 AM pickup.",
+            "rating": {"score": 4, "feedback": "Pickup resumed properly the next morning.", "submittedAt": "2026-11-28T08:00:00Z"},
+            "submittedAt": "2026-11-24T09:45:00Z",
+            "updatedAt": "2026-11-26T15:00:00Z",
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Garbage",
+                "confidence": "93%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Sanitation & Waste",
+                "recommendedPriority": "Low",
+                "policyCitation": "municipal_sla_policy.md#low-tier",
+                "summary": "Schedule deviation report for sanitation route.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": "2026-11-24T09:45:00Z", "note": "Schedule complaint logged.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": "2026-11-24T09:46:00Z", "note": "Routed to Sanitation & Waste (72h SLA).", "done": True},
+                {"step": "Admin Review", "date": "2026-11-25T10:15:00Z", "note": "Assigned to P. Kulkarni (Sanitation S).", "done": True},
+                {"step": "Department Action", "date": "2026-11-26T08:30:00Z", "note": "Route schedule corrected and audited.", "done": True},
+                {"step": "Resolved & Closed", "date": "2026-11-26T15:00:00Z", "note": "Route supervisor updated driver checklist and confirmed daily 7:30 AM pickup.", "done": True},
+            ],
+        },
+        {
+            "id": "SCG-2026-1040",
+            "title": "Faded public signage board",
+            "category": "Other",
+            "description": "The directional road sign near the municipal park turning is heavily faded and hard to read at night.",
+            "location": "Chanakyapuri Avenue",
+            "landmark": "Near West Roundabout",
+            "coords": [77.1855, 28.5982],
+            "department": "Municipal Operations",
+            "priority": "Low",
+            "slaHours": 72,
+            "slaDeadline": hours_from_now_iso(58),
+            "status": "Pending",
+            "upvotes": 1,
+            "assignedOfficer": "",
+            "resolutionNote": "",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-14),
+            "updatedAt": hours_from_now_iso(-14),
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Other",
+                "confidence": "84%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Municipal Operations",
+                "recommendedPriority": "Low",
+                "policyCitation": "municipal_sla_policy.md#low-tier",
+                "summary": "General civic signage upkeep; no immediate safety obstruction.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-14), "note": "Logged for general maintenance.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-13.9), "note": "Suggested Municipal Operations (72h SLA).", "done": True},
+                {"step": "Admin Review", "date": None, "note": "Awaiting review.", "done": False, "current": True},
+                {"step": "Department Action", "date": None, "note": "Pending assignment.", "done": False},
+                {"step": "Resolved & Closed", "date": None, "note": "Pending update.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1039",
+            "title": "Minor road edge cracking",
+            "category": "Road and Potholes",
+            "description": "Surface cracks are widening along the outer edge of the approach road near the parking exit.",
+            "location": "Janpath Road North",
+            "landmark": "Near Parking Exit B",
+            "coords": [77.2179, 28.6242],
+            "department": "Roads & Infrastructure",
+            "priority": "Low",
+            "slaHours": 72,
+            "slaDeadline": hours_from_now_iso(46),
+            "status": "In Progress",
+            "upvotes": 2,
+            "assignedOfficer": "R. Sharma (Zone B)",
+            "resolutionNote": "Bundled with Janpath resurfacing work order for material efficiency.",
+            "rating": None,
+            "submittedAt": hours_from_now_iso(-26),
+            "updatedAt": hours_from_now_iso(-8),
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Road and Potholes",
+                "confidence": "91%",
+                "duplicateStatus": "Related nearby: SCG-2026-1047",
+                "recommendedDepartment": "Roads & Infrastructure",
+                "recommendedPriority": "Low",
+                "policyCitation": "municipal_sla_policy.md#duplicate-policy",
+                "summary": "Preventive resurfacing recommended alongside nearby pothole repair.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": hours_from_now_iso(-26), "note": "Submitted with location notes.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": hours_from_now_iso(-25.9), "note": "Routed to Roads & Infrastructure (72h SLA).", "done": True},
+                {"step": "Admin Review", "date": hours_from_now_iso(-20), "note": "Grouped with Janpath maintenance batch.", "done": True},
+                {"step": "Department Action", "date": hours_from_now_iso(-8), "note": "Bundled with Janpath resurfacing work order for material efficiency.", "done": False, "current": True},
+                {"step": "Resolved & Closed", "date": None, "note": "Pending completion.", "done": False},
+            ],
+        },
+        {
+            "id": "SCG-2026-1038",
+            "title": "Water pipeline seepage near curb",
+            "category": "Water Supply",
+            "description": "Continuous clean water seepage observed along the curb joint outside the community hall.",
+            "location": "Patel Nagar East",
+            "landmark": "Outside Community Hall",
+            "coords": [77.1715, 28.6458],
+            "department": "Water Works",
+            "priority": "High",
+            "slaHours": 24,
+            "slaDeadline": "2026-11-13T07:50:00Z",
+            "status": "Resolved",
+            "upvotes": 5,
+            "assignedOfficer": "K. Mehta (Pipeline Crew)",
+            "resolutionNote": "Excavated curb joint, replaced gasket collar, and restored pressure test.",
+            "rating": {"score": 5, "feedback": "Saved a lot of wasted water—great response time.", "submittedAt": "2026-11-14T11:20:00Z"},
+            "submittedAt": "2026-11-12T07:50:00Z",
+            "updatedAt": "2026-11-13T06:40:00Z",
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Water Supply",
+                "confidence": "97%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Water Works",
+                "recommendedPriority": "High",
+                "policyCitation": "municipal_sla_policy.md#high-tier",
+                "summary": "Active leakage indicator prioritized for water conservation.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": "2026-11-12T07:50:00Z", "note": "Reported early morning.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": "2026-11-12T07:51:00Z", "note": "High priority leak alert (24h SLA).", "done": True},
+                {"step": "Admin Review", "date": "2026-11-12T10:10:00Z", "note": "Assigned to K. Mehta (Pipeline Crew).", "done": True},
+                {"step": "Department Action", "date": "2026-11-12T22:25:00Z", "note": "Joint gasket collar replaced.", "done": True},
+                {"step": "Resolved & Closed", "date": "2026-11-13T06:40:00Z", "note": "Excavated curb joint, replaced gasket collar, and restored pressure test.", "done": True},
+            ],
+        },
+        {
+            "id": "SCG-2026-1037",
+            "title": "Flickering streetlight pole #14",
+            "category": "Streetlights",
+            "description": "Streetlight pole #14 near the cycle lane flickers intermittently every few minutes during evening hours.",
+            "location": "India Gate Radial Road",
+            "landmark": "Cycle Lane Pole #14",
+            "coords": [77.2295, 28.6129],
+            "department": "Street Lighting & Power",
+            "priority": "Low",
+            "slaHours": 72,
+            "slaDeadline": "2026-10-22T19:15:00Z",
+            "status": "Resolved",
+            "upvotes": 2,
+            "assignedOfficer": "A. Verma (Lighting South)",
+            "resolutionNote": "Swapped LED driver module on Pole #14 and tested overnight cycle.",
+            "rating": {"score": 4, "feedback": "Fixed cleanly; cycle path feels safer now.", "submittedAt": "2026-10-23T09:10:00Z"},
+            "submittedAt": "2026-10-19T19:15:00Z",
+            "updatedAt": "2026-10-21T15:50:00Z",
+            "evidenceDataUrl": None,
+            "hitlRequired": False,
+            "hitlReason": "",
+            "aiAnalysis": {
+                "recommendedCategory": "Streetlights",
+                "confidence": "95%",
+                "duplicateStatus": "No duplicate found",
+                "recommendedDepartment": "Street Lighting & Power",
+                "recommendedPriority": "Low",
+                "policyCitation": "municipal_sla_policy.md#low-tier",
+                "summary": "Intermittent driver fault on single fixture.",
+            },
+            "timeline": [
+                {"step": "Complaint Registered", "date": "2026-10-19T19:15:00Z", "note": "Pole number supplied.", "done": True},
+                {"step": "AI Triage & Auto-Priority", "date": "2026-10-19T19:16:00Z", "note": "Assigned to lighting team (72h SLA).", "done": True},
+                {"step": "Admin Review", "date": "2026-10-20T09:05:00Z", "note": "Assigned to A. Verma (Lighting South).", "done": True},
+                {"step": "Department Action", "date": "2026-10-21T11:40:00Z", "note": "LED driver module replaced.", "done": True},
+                {"step": "Resolved & Closed", "date": "2026-10-21T15:50:00Z", "note": "Swapped LED driver module on Pole #14 and tested overnight cycle.", "done": True},
+            ],
+        },
+    ]
+
+
+def _insert_record(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None:
+    rating = rec.get("rating") or {}
+    coords = rec.get("coords") or DEFAULT_COORDS
+    conn.execute(
+        """
+        INSERT INTO complaints (
+            id, title, category, description, location, landmark,
+            lng, lat, department, priority, sla_hours, sla_deadline,
+            status, upvotes, assigned_officer, resolution_note,
+            rating_score, rating_feedback, rating_submitted_at,
+            submitted_at, updated_at, evidence_data_url,
+            ai_analysis_json, timeline_json, agent_trace_json,
+            hitl_required, hitl_reason
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            rec["id"],
+            rec["title"],
+            rec["category"],
+            rec["description"],
+            rec["location"],
+            rec.get("landmark", ""),
+            float(coords[0]),
+            float(coords[1]),
+            rec["department"],
+            rec["priority"],
+            int(rec.get("slaHours", 48)),
+            rec.get("slaDeadline"),
+            rec["status"],
+            int(rec.get("upvotes", 1)),
+            rec.get("assignedOfficer", ""),
+            rec.get("resolutionNote", ""),
+            rating.get("score") if rating else None,
+            rating.get("feedback") if rating else None,
+            rating.get("submittedAt") if rating else None,
+            rec["submittedAt"],
+            rec["updatedAt"],
+            rec.get("evidenceDataUrl"),
+            json.dumps(rec.get("aiAnalysis") or {}),
+            json.dumps(rec.get("timeline") or []),
+            json.dumps(rec.get("agentTrace") or []),
+            1 if rec.get("hitlRequired") else 0,
+            rec.get("hitlReason", ""),
+        ),
+    )
+
+
+def _row_to_dict(row: sqlite3.Row) -> Dict[str, Any]:
+    rating = None
+    if row["rating_score"] is not None:
+        rating = {
+            "score": int(row["rating_score"]),
+            "feedback": row["rating_feedback"] or "",
+            "submittedAt": row["rating_submitted_at"],
+        }
+
+    sla_info = evaluate_sla_status(row["status"], row["sla_deadline"])
+
+    return {
+        "id": row["id"],
+        "title": row["title"],
+        "category": row["category"],
+        "description": row["description"],
+        "location": row["location"],
+        "landmark": row["landmark"] or "",
+        "coords": [row["lng"], row["lat"]],
+        "department": row["department"],
+        "priority": row["priority"],
+        "slaHours": row["sla_hours"],
+        "slaDeadline": row["sla_deadline"],
+        "sla": sla_info,
+        "status": row["status"],
+        "upvotes": row["upvotes"],
+        "assignedOfficer": row["assigned_officer"] or "",
+        "resolutionNote": row["resolution_note"] or "",
+        "rating": rating,
+        "submittedAt": row["submitted_at"],
+        "updatedAt": row["updated_at"],
+        "evidenceDataUrl": row["evidence_data_url"],
+        "aiAnalysis": json.loads(row["ai_analysis_json"] or "{}"),
+        "timeline": json.loads(row["timeline_json"] or "[]"),
+        "agentTrace": json.loads(row["agent_trace_json"] or "[]"),
+        "hitlRequired": bool(row["hitl_required"]),
+        "hitlReason": row["hitl_reason"] or "",
+    }
+
+
+def init_db() -> None:
+    """Create SQLite schema and pre-seed 12 complaints if empty."""
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS complaints (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                category TEXT NOT NULL,
+                description TEXT NOT NULL,
+                location TEXT NOT NULL,
+                landmark TEXT DEFAULT '',
+                lng REAL NOT NULL,
+                lat REAL NOT NULL,
+                department TEXT NOT NULL,
+                priority TEXT NOT NULL,
+                sla_hours INTEGER NOT NULL DEFAULT 48,
+                sla_deadline TEXT,
+                status TEXT NOT NULL DEFAULT 'Pending',
+                upvotes INTEGER NOT NULL DEFAULT 1,
+                assigned_officer TEXT DEFAULT '',
+                resolution_note TEXT DEFAULT '',
+                rating_score INTEGER,
+                rating_feedback TEXT,
+                rating_submitted_at TEXT,
+                submitted_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                evidence_data_url TEXT,
+                ai_analysis_json TEXT DEFAULT '{}',
+                timeline_json TEXT DEFAULT '[]',
+                agent_trace_json TEXT DEFAULT '[]',
+                hitl_required INTEGER DEFAULT 0,
+                hitl_reason TEXT DEFAULT ''
+            )
+            """
+        )
+        count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
+        if count == 0:
+            for rec in _build_seed_complaints():
+                _insert_record(conn, rec)
+        conn.commit()
+
+
+def reset_seed_data() -> List[Dict[str, Any]]:
+    """Clear all rows and restore the 12 default complaints."""
+    with _get_connection() as conn:
+        conn.execute("DELETE FROM complaints")
+        for rec in _build_seed_complaints():
+            _insert_record(conn, rec)
+        conn.commit()
+    return get_all_complaints()
+
+
+def get_next_complaint_id() -> str:
+    """Generate the next sequential SCG-2026-XXXX complaint ID."""
+    with _get_connection() as conn:
+        rows = conn.execute("SELECT id FROM complaints").fetchall()
+    max_num = 1048
+    for row in rows:
+        m = re.search(r"(\d+)$", row["id"])
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    return f"SCG-2026-{max_num + 1}"
+
+
+def get_all_complaints() -> List[Dict[str, Any]]:
+    """Fetch all complaints sorted newest-first."""
+    with _get_connection() as conn:
+        rows = conn.execute("SELECT * FROM complaints ORDER BY submitted_at DESC").fetchall()
+    return [_row_to_dict(r) for r in rows]
+
+
+def get_complaint_by_id(complaint_id: str) -> Optional[Dict[str, Any]]:
+    """Look up a single complaint record case-insensitively."""
+    target = (complaint_id or "").strip().upper()
+    if not target:
+        return None
+    with _get_connection() as conn:
+        row = conn.execute("SELECT * FROM complaints WHERE UPPER(id) = ?", (target,)).fetchone()
+    return _row_to_dict(row) if row else None
+
+
+def find_duplicate_complaints(category: str, location: str, limit: int = 3) -> List[Dict[str, Any]]:
+    """Search open SQLite complaints sharing category and overlapping location tokens."""
+    if not category or not location:
+        return []
+    tokens = tokenize_location(location)
+    if not tokens:
+        return []
+
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM complaints WHERE category = ? AND status != 'Resolved' ORDER BY upvotes DESC, submitted_at DESC",
+            (category,),
+        ).fetchall()
+
+    matches: List[Tuple[int, Dict[str, Any]]] = []
+    for row in rows:
+        haystack = f"{row['location']} {row['landmark'] or ''} {row['title']}"
+        row_tokens = set(tokenize_location(haystack))
+        overlap = sum(1 for tok in tokens if tok in row_tokens)
+        if overlap > 0:
+            matches.append((overlap, _row_to_dict(row)))
+
+    matches.sort(key=lambda pair: (pair[0], pair[1]["upvotes"]), reverse=True)
+    return [m[1] for m in matches[:limit]]
+
+
+def create_complaint(record: Dict[str, Any]) -> Dict[str, Any]:
+    """Persist a newly created (orchestrator-processed) complaint in SQLite."""
+    with _get_connection() as conn:
+        _insert_record(conn, record)
+        conn.commit()
+    return get_complaint_by_id(record["id"]) or record
+
+
+def update_complaint(
+    complaint_id: str,
+    status: Optional[str] = None,
+    assigned_officer: Optional[str] = None,
+    resolution_note: Optional[str] = None,
+    timeline_note: Optional[str] = None,
+    hitl_required: Optional[bool] = None,
+) -> Optional[Dict[str, Any]]:
+    """Update complaint status, officer assignment, resolution note, and timeline."""
+    existing = get_complaint_by_id(complaint_id)
+    if not existing:
+        return None
+
+    new_status = status or existing["status"]
+    new_officer = assigned_officer if assigned_officer is not None else existing["assignedOfficer"]
+    new_note = resolution_note if resolution_note is not None else existing["resolutionNote"]
+    new_hitl = hitl_required if hitl_required is not None else existing["hitlRequired"]
+    now_iso = iso_utc(utc_now())
+
+    officer_suffix = f" Officer: {new_officer}." if new_officer else ""
+    combined_note = " — ".join(p for p in [timeline_note, new_note] if p)
+
+    timeline = list(existing["timeline"])
+    if status:
+        for i, step in enumerate(timeline):
+            if new_status == "Pending":
+                step["done"] = i < 2
+                step["current"] = i == 2
+                if i == 2 and timeline_note:
+                    step["note"] = timeline_note
+            elif new_status == "Info Requested":
+                step["done"] = i < 2
+                step["current"] = i == 2
+                if i == 2:
+                    step["date"] = now_iso
+                    step["note"] = combined_note or "Additional details requested from citizen."
+            elif new_status == "In Progress":
+                if i < 3:
+                    step["done"] = True
+                    step["current"] = False
+                    step["date"] = step.get("date") or now_iso
+                    if i == 2:
+                        step["note"] = f"Reviewed and dispatched.{officer_suffix}"
+                elif i == 3:
+                    step["done"] = False
+                    step["current"] = True
+                    step["date"] = now_iso
+                    step["note"] = combined_note or f"Work in progress.{officer_suffix}"
+                else:
+                    step["done"] = False
+                    step["current"] = False
+            elif new_status == "Resolved":
+                step["done"] = True
+                step["current"] = False
+                step["date"] = step.get("date") or now_iso
+                if i == 4:
+                    step["note"] = new_note or timeline_note or "Resolved and closed."
+                elif i == 2 and new_officer:
+                    step["note"] = f"Assigned to {new_officer}."
+
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE complaints
+               SET status = ?,
+                   assigned_officer = ?,
+                   resolution_note = ?,
+                   hitl_required = ?,
+                   timeline_json = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (
+                new_status,
+                new_officer,
+                new_note,
+                1 if new_hitl else 0,
+                json.dumps(timeline),
+                now_iso,
+                existing["id"],
+            ),
+        )
+        conn.commit()
+
+    return get_complaint_by_id(existing["id"])
+
+
+def upvote_complaint(complaint_id: str) -> Optional[Dict[str, Any]]:
+    """Increment citizen upvotes and auto-escalate priority when threshold (5+) is met."""
+    existing = get_complaint_by_id(complaint_id)
+    if not existing:
+        return None
+
+    new_upvotes = int(existing["upvotes"]) + 1
+    new_prio, escalated = escalate_priority_on_upvote(existing["priority"], new_upvotes, existing["status"])
+    new_sla_hours = existing["slaHours"]
+    new_deadline = existing["slaDeadline"]
+    ai_analysis = dict(existing["aiAnalysis"])
+    timeline = list(existing["timeline"])
+    now_iso = iso_utc(utc_now())
+
+    if escalated:
+        new_sla_hours, new_deadline = calculate_sla_deadline(new_prio, existing["submittedAt"])
+        ai_analysis["recommendedPriority"] = new_prio
+        ai_analysis["summary"] = f"Auto-escalated to {new_prio} priority after reaching {new_upvotes} citizen upvotes."
+        cur_idx = next((i for i, t in enumerate(timeline) if t.get("current")), 1)
+        timeline[cur_idx]["note"] = f"Auto-escalated to {new_prio} priority ({new_upvotes} upvotes)."
+
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE complaints
+               SET upvotes = ?,
+                   priority = ?,
+                   sla_hours = ?,
+                   sla_deadline = ?,
+                   ai_analysis_json = ?,
+                   timeline_json = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (
+                new_upvotes,
+                new_prio,
+                new_sla_hours,
+                new_deadline,
+                json.dumps(ai_analysis),
+                json.dumps(timeline),
+                now_iso,
+                existing["id"],
+            ),
+        )
+        conn.commit()
+
+    return {
+        "complaint": get_complaint_by_id(existing["id"]),
+        "escalated": escalated,
+    }
+
+
+def submit_rating(complaint_id: str, score: int, feedback: str = "") -> Optional[Dict[str, Any]]:
+    """Save a 1-5 star citizen satisfaction rating for a resolved ticket."""
+    existing = get_complaint_by_id(complaint_id)
+    if not existing:
+        return None
+
+    clean_score = max(1, min(5, int(score)))
+    now_iso = iso_utc(utc_now())
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE complaints
+               SET rating_score = ?,
+                   rating_feedback = ?,
+                   rating_submitted_at = ?,
+                   updated_at = ?
+             WHERE id = ?
+            """,
+            (clean_score, (feedback or "").strip(), now_iso, now_iso, existing["id"]),
+        )
+        conn.commit()
+
+    return get_complaint_by_id(existing["id"])
+
+
+def get_dashboard_stats() -> Dict[str, Any]:
+    """Compute real-time KPI statistics across SQLite complaints."""
+    items = get_all_complaints()
+    total = len(items)
+    breached = sum(1 for c in items if c["sla"]["key"] == "breached")
+    at_risk = sum(1 for c in items if c["sla"]["key"] == "at-risk")
+    sla_compliance = round(((total - breached) / total) * 100) if total > 0 else 100
+
+    rated = [c["rating"]["score"] for c in items if c.get("rating")]
+    avg_rating = round(sum(rated) / len(rated), 1) if rated else None
+
+    return {
+        "total": total,
+        "pending": sum(1 for c in items if c["status"] in ("Pending", "Info Requested")),
+        "inProgress": sum(1 for c in items if c["status"] == "In Progress"),
+        "resolved": sum(1 for c in items if c["status"] == "Resolved"),
+        "exactPending": sum(1 for c in items if c["status"] == "Pending"),
+        "infoRequested": sum(1 for c in items if c["status"] == "Info Requested"),
+        "breachedCount": breached,
+        "atRiskCount": at_risk,
+        "slaCompliance": sla_compliance,
+        "avgRating": avg_rating,
+        "ratingCount": len(rated),
+        "hitlCount": sum(1 for c in items if c.get("hitlRequired") and c["status"] != "Resolved"),
+        "monthlyTrendBase": MONTHLY_TREND_BASE,
+        "departments": sorted(set(CATEGORY_DEPT_MAP.values())),
+    }

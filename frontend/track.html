@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Track Complaint — CivicPulse</title>
+  <meta name="description" content="Look up sample civic complaint IDs to inspect department assignment, priority, status, and timeline." />
+
+  <!-- Prevent flash of wrong theme -->
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('civicpulse_theme') || 'system';
+        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Global Navigation -->
+  <header class="site-header">
+    <div class="container navbar">
+      <a href="index.html" class="brand" aria-label="CivicPulse Home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 21h18"/>
+            <path d="M5 21V7l7-4 7 4v14"/>
+            <path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/>
+          </svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">CivicPulse</span>
+          <span class="brand-tag">Smart Civic Platform</span>
+        </span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="index.html" class="nav-link">Home</a>
+        <a href="complaint.html" class="nav-link">Register Complaint</a>
+        <a href="track.html" class="nav-link active" aria-current="page">Track Complaint</a>
+        <a href="assistant.html" class="nav-link">AI Civic Assistant</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a href="admin.html" class="nav-admin-btn">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
+          Admin Login
+        </a>
+
+        <div class="theme-menu">
+          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme">
+            <span data-theme-icon></span>
+          </button>
+          <div class="theme-dropdown" role="menu" aria-label="Theme options">
+            <button type="button" class="theme-option" data-theme-choice="light" role="menuitem">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+              Light
+              <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+            </button>
+            <button type="button" class="theme-option" data-theme-choice="dark" role="menuitem">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+              Dark
+              <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+            </button>
+            <button type="button" class="theme-option" data-theme-choice="system" role="menuitem">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+              System
+              <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobileDrawer">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div id="mobileDrawer" class="mobile-drawer" role="region" aria-label="Mobile menu">
+    <nav class="mobile-drawer-links">
+      <a href="index.html" class="nav-link">Home</a>
+      <a href="complaint.html" class="nav-link">Register Complaint</a>
+      <a href="track.html" class="nav-link active">Track Complaint</a>
+      <a href="assistant.html" class="nav-link">AI Civic Assistant</a>
+      <a href="admin.html" class="nav-admin-btn">Admin Login</a>
+    </nav>
+  </div>
+
+  <main>
+    <!-- Page Header -->
+    <section class="page-hero">
+      <div class="container">
+        <div class="page-hero-top">
+          <div>
+            <div class="section-eyebrow">Status Lookup</div>
+            <h1>Track Your Complaint</h1>
+            <p>Search by Complaint ID to view department assignment, SLA status, assigned officer, resolution notes, and citizen feedback.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section-sm">
+      <div class="container">
+        <!-- Search Card -->
+        <div class="card track-search-card">
+          <div class="card-body">
+            <form id="trackForm" novalidate aria-label="Track complaint by ID">
+              <label for="trackIdInput" class="form-label" style="margin-bottom:0.5rem;">Complaint ID</label>
+              <div class="track-search-row">
+                <input
+                  type="text"
+                  id="trackIdInput"
+                  class="form-control"
+                  placeholder="Enter ID (e.g. SCG-2026-1047)"
+                  autocomplete="off"
+                  aria-label="Complaint ID"
+                />
+                <button type="submit" class="btn btn-primary">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  Search
+                </button>
+              </div>
+              <div class="sample-ids">
+                <span>Quick lookup:</span>
+                <div id="sampleIdChips" style="display:flex;gap:0.4rem;flex-wrap:wrap;"></div>
+              </div>
+            </form>
+          </div>
+        </div>
+
+        <!-- Results Area -->
+        <div id="trackResultArea" aria-live="polite"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a href="index.html" class="brand">
+            <span class="brand-mark" aria-hidden="true">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg>
+            </span>
+            <span class="brand-text">
+              <span class="brand-name">CivicPulse</span>
+              <span class="brand-tag">Smart Civic Platform</span>
+            </span>
+          </a>
+          <p>An AI-assisted smart-city civic grievance management platform built for transparent reporting, SLA tracking, and accountable municipal resolution.</p>
+        </div>
+
+        <div class="footer-col">
+          <h4>Platform</h4>
+          <ul class="footer-links">
+            <li><a href="index.html">Home</a></li>
+            <li><a href="complaint.html">Register Complaint</a></li>
+            <li><a href="track.html">Track Complaint</a></li>
+            <li><a href="assistant.html">AI Civic Assistant</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Administration</h4>
+          <ul class="footer-links">
+            <li><a href="admin.html">Admin Command Centre</a></li>
+            <li><a href="admin.html#analytics">Analytics</a></li>
+            <li><a href="admin.html#departments">Departments View</a></li>
+          </ul>
+        </div>
+
+        <div class="footer-col">
+          <h4>Information</h4>
+          <ul class="footer-links">
+            <li><button type="button" data-info-modal="contact">Contact Desk</button></li>
+            <li><button type="button" data-info-modal="privacy">Privacy Notice</button></li>
+            <li><button type="button" data-info-modal="terms">Terms of Use</button></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="footer-bottom">
+        <span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span>
+        <span>Enterprise Grievance Management Interface</span>
+      </div>
+      <p class="footer-disclaimer">Interactive frontend evaluation environment using client-side sample data stored in your browser.</p>
+    </div>
+  </footer>
+
+  <!-- Reusable Footer Info Modal -->
+  <div id="infoModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="infoModalTitle" aria-hidden="true">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h3 id="infoModalTitle" style="font-size:1.1rem;">Information</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="infoModal" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div id="infoModalBody" class="modal-body" style="color:var(--text-secondary);font-size:0.92rem;"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary btn-sm" data-close-modal="infoModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="js/main.js"></script>
+  <script src="js/complaints.js"></script>
+</body>
+</html>

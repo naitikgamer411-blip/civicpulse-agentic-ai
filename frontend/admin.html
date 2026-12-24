@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Command Centre — CivicPulse</title>
+  <meta name="description" content="Enterprise municipal command centre for SLA monitoring, AI triage review, officer dispatch, analytics, and CSV reporting." />
+
+  <!-- Prevent flash of wrong theme -->
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('civicpulse_theme') || 'system';
+        var dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      } catch (e) {}
+    })();
+  </script>
+
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Admin Login Gate Overlay -->
+  <div id="adminLoginOverlay" class="admin-login-overlay" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
+    <div class="admin-login-card">
+      <div class="admin-login-header">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/></svg>
+        </span>
+        <h1 id="loginTitle">Admin Command Centre</h1>
+        <p>Sign in to access municipal SLA tracking, triage review, and dispatch controls.</p>
+      </div>
+
+      <div id="loginError" class="login-error" role="alert">Invalid email or password. Use the demo credentials below.</div>
+
+      <form id="adminLoginForm" novalidate>
+        <div class="form-group">
+          <label class="form-label" for="loginEmail">Official Email</label>
+          <input type="email" id="loginEmail" class="form-control" placeholder="admin@civicpulse.gov" autocomplete="username" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="loginPassword">Password</label>
+          <input type="password" id="loginPassword" class="form-control" placeholder="Enter password" autocomplete="current-password" required />
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%;margin-top:0.25rem;">Sign In to Command Centre</button>
+      </form>
+
+      <div class="login-cred-hint">
+        <div>
+          <div style="font-weight:700;color:var(--text-primary);margin-bottom:2px;">Evaluator Access</div>
+          <div><code>admin@civicpulse.gov</code> / <code>admin123</code></div>
+        </div>
+        <button type="button" id="fillCredsBtn" class="btn btn-secondary btn-sm">Fill Demo Credentials</button>
+      </div>
+
+      <div style="text-align:center;margin-top:var(--space-4);">
+        <a href="index.html" style="font-size:0.84rem;font-weight:600;">&larr; Return to Citizen Portal</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="admin-layout" id="adminShell">
+    <!-- Sidebar Backdrop (Mobile) -->
+    <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+    <!-- Separate Admin Sidebar -->
+    <aside id="adminSidebar" class="admin-sidebar" aria-label="Admin dashboard navigation">
+      <div class="admin-sidebar-header">
+        <a href="index.html" class="brand" aria-label="Back to CivicPulse Home">
+          <span class="brand-mark" aria-hidden="true">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg>
+          </span>
+          <span class="brand-text">
+            <span class="brand-name">CivicPulse</span>
+            <span class="brand-tag">Command Centre</span>
+          </span>
+        </a>
+        <button type="button" id="closeSidebarBtn" class="icon-close-btn" aria-label="Close sidebar" style="display:none;">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <nav class="admin-nav">
+        <div class="admin-nav-label">Workspace</div>
+        <button type="button" class="admin-nav-btn active" data-view="overview">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/></svg>
+          Overview
+        </button>
+
+        <div class="admin-nav-label">Complaints</div>
+        <button type="button" class="admin-nav-btn" data-view="complaints" data-filter-status="ALL">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+          All Complaints
+          <span class="admin-nav-count" id="navCountAll">0</span>
+        </button>
+        <button type="button" class="admin-nav-btn" data-view="complaints" data-filter-status="PENDING_GROUP">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+          Pending Complaints
+          <span class="admin-nav-count" id="navCountPending">0</span>
+        </button>
+        <button type="button" class="admin-nav-btn" data-view="complaints" data-filter-status="In Progress">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4"/></svg>
+          In Progress
+          <span class="admin-nav-count" id="navCountProgress">0</span>
+        </button>
+        <button type="button" class="admin-nav-btn" data-view="complaints" data-filter-status="Resolved">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg>
+          Resolved
+          <span class="admin-nav-count" id="navCountResolved">0</span>
+        </button>
+
+        <div class="admin-nav-label">Management</div>
+        <button type="button" class="admin-nav-btn" data-view="departments">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18Z"/><path d="M6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2"/><path d="M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2"/><path d="M10 6h4m-4 4h4m-4 4h4m-4 4h4"/></svg>
+          Departments
+        </button>
+        <button type="button" class="admin-nav-btn" data-view="analytics">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="m19 9-5 5-4-4-3 3"/></svg>
+          Analytics
+        </button>
+        <button type="button" class="admin-nav-btn" data-view="settings">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1Z"/></svg>
+          Settings
+        </button>
+      </nav>
+
+      <div class="admin-sidebar-footer">
+        <a href="index.html" class="btn btn-secondary btn-sm" style="width:100%;justify-content:flex-start;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 19-7-7 7-7M5 12h14"/></svg>
+          Citizen Portal
+        </a>
+        <button type="button" id="adminLogoutBtn" class="btn btn-danger-outline btn-sm" style="width:100%;justify-content:flex-start;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          Logout
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Admin Area -->
+    <div class="admin-main">
+      <header class="admin-topbar">
+        <div class="admin-topbar-left">
+          <button type="button" id="adminMobileMenuBtn" class="mobile-menu-btn" aria-label="Open admin menu" aria-expanded="false">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+          </button>
+          <div>
+            <h1 id="adminTopbarTitle" class="admin-topbar-title">Dashboard Overview</h1>
+          </div>
+        </div>
+
+        <div class="nav-actions">
+          <span style="font-size:0.8rem;color:var(--text-muted);font-weight:600;" id="adminUserLabel">admin@civicpulse.gov</span>
+
+          <!-- Theme Dropdown -->
+          <div class="theme-menu">
+            <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme">
+              <span data-theme-icon></span>
+            </button>
+            <div class="theme-dropdown" role="menu" aria-label="Theme options">
+              <button type="button" class="theme-option" data-theme-choice="light" role="menuitem">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                Light
+                <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+              </button>
+              <button type="button" class="theme-option" data-theme-choice="dark" role="menuitem">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                Dark
+                <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+              </button>
+              <button type="button" class="theme-option" data-theme-choice="system" role="menuitem">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                System
+                <svg class="check-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 6 9 17l-5-5"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="admin-content">
+        <!-- VIEW: OVERVIEW (6 KPI Cards + Table) -->
+        <section id="view-overview" class="admin-view active" aria-label="Dashboard overview">
+          <div class="stats-grid-kpi">
+            <button type="button" class="stat-card stat-card-interactive active" data-kpi-filter="ALL">
+              <div class="stat-top">
+                <span class="stat-label">Total Complaints</span>
+                <span class="stat-icon-wrap slate"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg></span>
+              </div>
+              <div class="stat-value" id="kpiTotal">0</div>
+              <div class="stat-meta">Click to view all records</div>
+            </button>
+
+            <button type="button" class="stat-card stat-card-interactive" data-kpi-filter="PENDING_GROUP">
+              <div class="stat-top">
+                <span class="stat-label">Pending Review</span>
+                <span class="stat-icon-wrap amber"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg></span>
+              </div>
+              <div class="stat-value" id="kpiPending">0</div>
+              <div class="stat-meta">Includes Info Requested</div>
+            </button>
+
+            <button type="button" class="stat-card stat-card-interactive" data-kpi-filter="In Progress">
+              <div class="stat-top">
+                <span class="stat-label">In Progress</span>
+                <span class="stat-icon-wrap blue"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4"/></svg></span>
+              </div>
+              <div class="stat-value" id="kpiProgress">0</div>
+              <div class="stat-meta">Active field dispatch</div>
+            </button>
+
+            <button type="button" class="stat-card stat-card-interactive" data-kpi-filter="Resolved">
+              <div class="stat-top">
+                <span class="stat-label">Resolved</span>
+                <span class="stat-icon-wrap green"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><path d="m9 11 3 3L22 4"/></svg></span>
+              </div>
+              <div class="stat-value" id="kpiResolved">0</div>
+              <div class="stat-meta">Verified &amp; closed tickets</div>
+            </button>
+
+            <div class="stat-card">
+              <div class="stat-top">
+                <span class="stat-label">SLA Compliance</span>
+                <span class="stat-icon-wrap red"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg></span>
+              </div>
+              <div class="stat-value" id="kpiSlaCompliance">0%</div>
+              <div class="stat-meta" id="kpiSlaBreakdown">0 breached • 0 at risk</div>
+            </div>
+
+            <div class="stat-card">
+              <div class="stat-top">
+                <span class="stat-label">Avg. Citizen Rating</span>
+                <span class="stat-icon-wrap gold"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>
+              </div>
+              <div class="stat-value" id="kpiAvgRating">—</div>
+              <div class="stat-meta" id="kpiRatingMeta">From resolved ticket feedback</div>
+            </div>
+          </div>
+
+          <div id="tableSlotOverview">
+            <!-- Reusable Table Card -->
+            <div id="complaintTableCard" class="card">
+              <div class="card-header">
+                <div>
+                  <h2 id="tableHeading" style="font-size:1.08rem;">Complaint Management</h2>
+                  <p id="tableSubheading" style="font-size:0.82rem;color:var(--text-muted);margin-top:2px;">Search, filter, sort, prioritize, and export municipal grievances.</p>
+                </div>
+                <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                  <button type="button" id="clearFiltersBtn" class="btn btn-secondary btn-sm">Clear Filters</button>
+                  <button type="button" id="exportCsvBtn" class="btn btn-primary btn-sm">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    Export CSV
+                  </button>
+                </div>
+              </div>
+
+              <div class="card-body" style="padding-bottom:var(--space-4);border-bottom:1px solid var(--border-color);">
+                <div class="table-toolbar">
+                  <div class="input-icon-wrap table-search">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                    <input type="search" id="adminSearchInput" class="form-control" placeholder="Search ID, location, title, officer..." aria-label="Search complaints" />
+                  </div>
+
+                  <div class="table-filters">
+                    <select id="filterCategory" class="form-control" aria-label="Filter by category">
+                      <option value="ALL">All Categories</option>
+                      <option value="Garbage">Garbage</option>
+                      <option value="Road and Potholes">Road and Potholes</option>
+                      <option value="Water Supply">Water Supply</option>
+                      <option value="Drainage">Drainage</option>
+                      <option value="Streetlights">Streetlights</option>
+                      <option value="Waterlogging">Waterlogging</option>
+                      <option value="Other">Other</option>
+                    </select>
+
+                    <select id="filterPriority" class="form-control" aria-label="Filter by priority">
+                      <option value="ALL">All Priorities</option>
+                      <option value="Critical">Critical</option>
+                      <option value="High">High</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Low">Low</option>
+                    </select>
+
+                    <select id="filterStatus" class="form-control" aria-label="Filter by status">
+                      <option value="ALL">All Statuses</option>
+                      <option value="PENDING_GROUP">Pending + Info Requested</option>
+                      <option value="Pending">Pending Only</option>
+                      <option value="Info Requested">Info Requested</option>
+                      <option value="In Progress">In Progress</option>
+                      <option value="Resolved">Resolved</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div class="table-scroll">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th class="sortable" data-sort="id">ID <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="category">Category <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="location">Location <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="department">Department <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="priority">Priority <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="sla">SLA Status <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="upvotes">Upvotes <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="status">Status <span class="sort-indicator">↕</span></th>
+                      <th class="sortable" data-sort="submittedAt">Submitted <span class="sort-indicator">↕</span></th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="complaintsTableBody"></tbody>
+                </table>
+              </div>
+
+              <div class="table-footer">
+                <span id="tableSummaryText">Showing 0 complaints</span>
+                <div id="tablePagination" class="pagination" aria-label="Table pagination"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: COMPLAINTS TABLE -->
+        <section id="view-complaints" class="admin-view" aria-label="Complaint management table">
+          <div id="tableSlotComplaints"></div>
+        </section>
+
+        <!-- VIEW: DEPARTMENTS -->
+        <section id="view-departments" class="admin-view" aria-label="Department workload">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-3);">
+            <div>
+              <h2 style="font-size:1.25rem;">Municipal Departments</h2>
+              <p style="font-size:0.88rem;color:var(--text-secondary);">Active queue distribution and resolution efficiency by service unit.</p>
+            </div>
+          </div>
+          <div id="departmentsGrid" class="dept-grid"></div>
+        </section>
+
+        <!-- VIEW: ANALYTICS -->
+        <section id="view-analytics" class="admin-view" aria-label="Analytics charts">
+          <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-3);">
+            <div>
+              <h2 style="font-size:1.25rem;">Executive Civic Analytics</h2>
+              <p style="font-size:0.88rem;color:var(--text-secondary);">Live theme-aware visualisations powered by Chart.js.</p>
+            </div>
+          </div>
+
+          <div id="chartFallbackNotice" class="demo-banner" style="display:none;background:var(--status-info-bg);border-color:var(--status-info-border);color:var(--status-info-text);">
+            <strong>Chart library unavailable:</strong> Chart.js could not be loaded. Complaint tables and SLA metrics remain fully functional.
+          </div>
+
+          <div class="charts-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Complaints by Category</h3>
+              </div>
+              <div class="card-body">
+                <div class="chart-box"><canvas id="chartCategory"></canvas></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Complaint Status Distribution</h3>
+              </div>
+              <div class="card-body">
+                <div class="chart-box"><canvas id="chartStatus"></canvas></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Department Workload</h3>
+                <span class="optional-tag">Open vs. Resolved</span>
+              </div>
+              <div class="card-body">
+                <div class="chart-box"><canvas id="chartDepartment"></canvas></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Monthly Complaint Trends</h3>
+                <span class="optional-tag">Jul–Dec volume</span>
+              </div>
+              <div class="card-body">
+                <div class="chart-box"><canvas id="chartTrends"></canvas></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW: SETTINGS -->
+        <section id="view-settings" class="admin-view" aria-label="Dashboard settings">
+          <div>
+            <h2 style="font-size:1.25rem;">Admin Preferences</h2>
+            <p style="font-size:0.88rem;color:var(--text-secondary);">Visual and workflow preferences stored locally in your browser.</p>
+          </div>
+
+          <div class="settings-grid">
+            <div class="card">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Appearance &amp; Theme</h3>
+              </div>
+              <div class="card-body">
+                <p style="font-size:0.86rem;color:var(--text-secondary);margin-bottom:1rem;">Applies consistently across citizen pages and the Command Centre.</p>
+                <div class="theme-picker-grid">
+                  <button type="button" class="theme-choice" data-theme-choice="light">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+                    Light
+                  </button>
+                  <button type="button" class="theme-choice" data-theme-choice="dark">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+                    Dark
+                  </button>
+                  <button type="button" class="theme-choice" data-theme-choice="system">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>
+                    System
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Dashboard Display</h3>
+              </div>
+              <div class="card-body">
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:600;font-size:0.9rem;">Compact table density</div>
+                    <div style="font-size:0.8rem;color:var(--text-muted);">Reduce cell padding to display more rows.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="settingCompactTable" />
+                    <span class="switch-slider"></span>
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:600;font-size:0.9rem;">Show AI triage insights in review modal</div>
+                    <div style="font-size:0.8rem;color:var(--text-muted);">Display category, duplicate &amp; priority suggestions.</div>
+                  </div>
+                  <label class="switch">
+                    <input type="checkbox" id="settingShowAiHints" />
+                    <span class="switch-slider"></span>
+                  </label>
+                </div>
+
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-weight:600;font-size:0.9rem;">Rows per page</div>
+                    <div style="font-size:0.8rem;color:var(--text-muted);">Number of records per table page.</div>
+                  </div>
+                  <select id="settingRowsPerPage" class="form-control" style="width:92px;padding:0.4rem 0.6rem;">
+                    <option value="5">5</option>
+                    <option value="8">8</option>
+                    <option value="12">12</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div class="card" style="grid-column: 1 / -1;">
+              <div class="card-header">
+                <h3 style="font-size:1rem;">Dataset Control</h3>
+              </div>
+              <div class="card-body" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+                <div>
+                  <div style="font-weight:600;font-size:0.92rem;">Reset Evaluation Dataset</div>
+                  <div style="font-size:0.84rem;color:var(--text-secondary);">Restores the default 12 municipal records, SLA deadlines, and citizen ratings.</div>
+                </div>
+                <button type="button" id="resetDemoDataBtn" class="btn btn-danger-outline btn-sm">Reset Dataset</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <footer class="footer-disclaimer" style="margin-top:auto;padding-top:var(--space-2);border-top:1px solid var(--border-color);">
+          CivicPulse Command Centre — Interactive frontend evaluation environment using client-side sample data stored in your browser.
+        </footer>
+      </main>
+    </div>
+  </div>
+
+  <!-- Complaint Review Modal -->
+  <div id="reviewModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="reviewModalTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg">
+      <div class="modal-header">
+        <div>
+          <div id="reviewModalId" class="table-id">SCG-2026-1048</div>
+          <h3 id="reviewModalTitle" style="font-size:1.15rem;margin-top:2px;">Complaint Review</h3>
+        </div>
+        <button type="button" class="icon-close-btn" data-close-modal="reviewModal" aria-label="Close modal">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <!-- Human-in-the-Loop (HITL) Supervisor Approval Banner -->
+        <div id="reviewHitlBanner" class="hitl-alert-banner" role="alert">
+          <div style="flex:1;min-width:220px;">
+            <div class="hitl-alert-title">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4m0 4h.01"/></svg>
+              Human Approval Required (HITL)
+            </div>
+            <div id="reviewHitlReason" class="hitl-alert-reason">Supervisor verification is required before crew dispatch.</div>
+          </div>
+          <button type="button" id="approveHitlBtn" class="btn btn-warning btn-sm" style="flex-shrink:0;">Approve AI Triage &amp; Dispatch</button>
+        </div>
+
+        <div class="review-grid">
+          <div>
+            <div style="display:flex;gap:0.45rem;flex-wrap:wrap;margin-bottom:0.85rem;" id="reviewBadges"></div>
+            <h4 style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--text-muted);margin-bottom:0.35rem;">Full Description</h4>
+            <p id="reviewDescription" style="font-size:0.92rem;color:var(--text-primary);margin-bottom:1rem;"></p>
+
+            <div class="detail-kv-grid" style="margin-top:0;">
+              <div class="kv-item">
+                <div class="kv-label">Location</div>
+                <div id="reviewLocation" class="kv-value">—</div>
+              </div>
+              <div class="kv-item">
+                <div class="kv-label">Landmark</div>
+                <div id="reviewLandmark" class="kv-value">—</div>
+              </div>
+              <div class="kv-item">
+                <div class="kv-label">Department</div>
+                <div id="reviewDepartment" class="kv-value">—</div>
+              </div>
+              <div class="kv-item">
+                <div class="kv-label">Submitted</div>
+                <div id="reviewSubmitted" class="kv-value tabular">—</div>
+              </div>
+            </div>
+
+            <div id="reviewEvidenceContainer" class="evidence-box"></div>
+          </div>
+
+          <div id="reviewAiPanel" class="ai-panel">
+            <div class="ai-panel-title">
+              <span style="display:inline-flex;align-items:center;gap:0.4rem;">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2v4m0 12v4M4.93 4.93l2.83 2.83m8.48 8.48 2.83 2.83M2 12h4m12 0h4"/></svg>
+                AI Triage Insights
+              </span>
+              <span id="reviewUpvoteBadge" class="upvote-pill">▲ 1</span>
+            </div>
+
+            <div class="ai-row">
+              <span class="ai-row-label">Recommended Category</span>
+              <span id="aiRecCategory" class="ai-row-val">—</span>
+            </div>
+            <div class="ai-row">
+              <span class="ai-row-label">Confidence</span>
+              <span id="aiConfidence" class="ai-row-val">—</span>
+            </div>
+            <div class="ai-row">
+              <span class="ai-row-label">Duplicate Check</span>
+              <span id="aiDuplicate" class="ai-row-val">—</span>
+            </div>
+            <div class="ai-row">
+              <span class="ai-row-label">Suggested Dept.</span>
+              <span id="aiRecDept" class="ai-row-val">—</span>
+            </div>
+            <div class="ai-row">
+              <span class="ai-row-label">Priority / SLA</span>
+              <span id="aiRecPriority" class="ai-row-val">—</span>
+            </div>
+            <div class="ai-row">
+              <span class="ai-row-label">Citizen Rating</span>
+              <span id="reviewRatingVal" class="ai-row-val">—</span>
+            </div>
+
+            <p id="aiSummary" style="font-size:0.81rem;color:var(--text-secondary);margin-top:0.85rem;padding-top:0.75rem;border-top:1px solid var(--accent-border);"></p>
+          </div>
+        </div>
+
+        <!-- Multi-Agent Execution Trace & Explainability -->
+        <div class="trace-section" aria-label="Multi-agent execution trace">
+          <div class="trace-header">
+            <h4>Multi-Agent Execution Trace &amp; Explainability</h4>
+            <span id="tracePolicyCitation" class="policy-chip">municipal_sla_policy.md</span>
+          </div>
+          <div id="reviewAgentTrace" class="trace-pipeline"></div>
+        </div>
+
+        <!-- Officer Assignment, Resolution Note & Status Controls -->
+        <div class="review-controls-panel">
+          <div class="review-controls-grid">
+            <div>
+              <label for="reviewOfficerInput" class="form-label" style="margin-bottom:0.35rem;">Assigned Officer</label>
+              <input type="text" id="reviewOfficerInput" class="form-control" placeholder="e.g., R. Sharma (Zone B)" />
+            </div>
+            <div>
+              <label for="reviewStatusSelect" class="form-label" style="margin-bottom:0.35rem;">Workflow Status</label>
+              <select id="reviewStatusSelect" class="form-control">
+                <option value="Pending">Pending</option>
+                <option value="Info Requested">Info Requested</option>
+                <option value="In Progress">In Progress</option>
+                <option value="Resolved">Resolved</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label for="reviewResolutionNote" class="form-label" style="margin-bottom:0.35rem;">Resolution / Action Note</label>
+            <textarea id="reviewResolutionNote" class="form-control" rows="2" style="min-height:74px;" placeholder="Add dispatch instructions or completion summary visible to the citizen on Track Complaint..."></textarea>
+          </div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
+            <div style="display:flex;gap:0.55rem;flex-wrap:wrap;">
+              <button type="button" id="requestInfoBtn" class="btn btn-warning btn-sm">Request More Info</button>
+              <button type="button" id="approveBtn" class="btn btn-success btn-sm">Approve (In Progress)</button>
+            </div>
+            <button type="button" id="saveStatusBtn" class="btn btn-primary btn-sm">Save Update &amp; Notify Timeline</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="reviewModal">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chart.js (Analytics) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <script src="js/main.js"></script>
+  <script src="js/admin.js"></script>
+</body>
+</html>
