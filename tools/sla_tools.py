@@ -27,7 +27,7 @@ CANONICAL_CATEGORIES: List[Dict[str, str]] = [
 CATEGORY_DEPT_MAP: Dict[str, str] = {c["value"]: c["department"] for c in CANONICAL_CATEGORIES}
 CATEGORY_PRIORITY_MAP: Dict[str, str] = {c["value"]: c["basePriority"] for c in CANONICAL_CATEGORIES}
 VALID_CATEGORIES: List[str] = [c["value"] for c in CANONICAL_CATEGORIES]
-VALID_STATUSES: List[str] = ["Pending", "Info Requested", "In Progress", "Resolved"]
+VALID_STATUSES: List[str] = ["Pending", "Assigned", "Info Requested", "In Progress", "Resolved"]
 PRIORITY_ORDER: List[str] = ["Low", "Medium", "High", "Critical"]
 
 SLA_HOURS_MAP: Dict[str, int] = {

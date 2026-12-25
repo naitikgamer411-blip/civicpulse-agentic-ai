@@ -23,7 +23,10 @@ from pathlib import Path
 from typing import List, Optional
 
 import httpx
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from dotenv import load_dotenv
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+
+load_dotenv()
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -50,13 +53,16 @@ from tools.db_tools import (
     create_session,
     delete_session,
     delete_user_account,
+    export_admin_backup,
     export_user_data,
     find_duplicate_complaints,
     get_all_complaints_internal,
+    get_analytics_data,
     get_audit_logs,
     get_complaint_internal,
     get_complaints_by_user,
     get_dashboard_stats,
+    get_notification_logs,
     get_user_by_id,
     init_db,
     log_audit_event,
@@ -68,7 +74,8 @@ from tools.db_tools import (
     upvote_complaint,
     validate_session,
 )
-from tools.sla_tools import VALID_CATEGORIES, VALID_STATUSES, get_platform_meta
+from tools.email_tools import send_event_notification
+from tools.sla_tools import VALID_CATEGORIES, VALID_STATUSES, get_platform_meta, iso_utc, utc_now
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 FRONTEND_DIR = PROJECT_ROOT / "frontend"
@@ -89,7 +96,18 @@ _EMAIL_BASIC_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 async def lifespan(_app: FastAPI):
     init_db()
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
-    get_policy_retriever()
+    retriever = get_policy_retriever()
+    llm = get_llm_client()
+    # Non-secret startup diagnostics for Render Logs (never prints keys, emails, or passwords)
+    email_prov = (os.getenv("EMAIL_PROVIDER") or "none").strip().lower()
+    print(
+        f"[startup] CivicPulse ready | env={'prod' if _IS_PROD else 'dev'} "
+        f"| rag_chunks={len(retriever.chunks)} "
+        f"| gemini_live={llm.is_live} "
+        f"| gemini_model={llm.model if llm.is_live else 'fallback'} "
+        f"| admin_configured={bool(_ADMIN_EMAIL and _ADMIN_PASSWORD)} "
+        f"| email_provider={email_prov}"
+    )
     yield
 
 
@@ -283,16 +301,19 @@ def api_get_config():
     }
 
 
-@app.get("/api/health")
+@app.api_route("/api/health", methods=["GET", "HEAD"])
 def health_check():
     retriever = get_policy_retriever()
     llm = get_llm_client()
     stats = get_dashboard_stats()
     return {
         "status": "ok",
+        "version": "2.4.0",
         "database": "sqlite (data/civicpulse.db)",
         "complaintsCount": stats["total"],
         "ragChunks": len(retriever.chunks),
+        "adminAuthConfigured": bool(_ADMIN_EMAIL and _ADMIN_PASSWORD),
+        "emailProvider": (os.getenv("EMAIL_PROVIDER") or "none").strip().lower(),
         "llm": llm.status(),
     }
 
@@ -390,6 +411,7 @@ def api_get_upload(filename: str, authorization: Optional[str] = Header(default=
 def api_create_complaint(
     request: Request,
     payload: ComplaintCreateRequest,
+    background_tasks: BackgroundTasks,
     authorization: Optional[str] = Header(default=None),
 ):
     _enforce_rate_limit(request, "complaint_create", limit=10, window=60)
@@ -431,6 +453,7 @@ def api_create_complaint(
         contact_private=payload.contactPrivate or "",
     )
     saved = create_complaint(record)
+    background_tasks.add_task(send_event_notification, saved, "registered", saved["status"], "")
     out = serialize_public_complaint(saved)
     out["emergencyBanner"] = record.get("emergencyBanner")
     out["govtIdWarning"] = record.get("govtIdWarning")
@@ -627,10 +650,46 @@ def api_admin_audit_logs(limit: int = Query(200, ge=1, le=500), _session: dict =
     return {"logs": get_audit_logs(limit=limit)}
 
 
+@app.get("/api/admin/analytics")
+def api_admin_analytics(
+    department: Optional[str] = Query(default=None, max_length=120),
+    date_from: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    date_to: Optional[str] = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    _session: dict = Depends(_require_admin),
+):
+    return get_analytics_data(department=department, date_from=date_from, date_to=date_to)
+
+
+@app.get("/api/admin/notifications")
+def api_admin_notifications(limit: int = Query(200, ge=1, le=500), _session: dict = Depends(_require_admin)):
+    return {"notifications": get_notification_logs(limit=limit)}
+
+
+@app.get("/api/admin/backup")
+def api_admin_backup(session: dict = Depends(_require_admin)):
+    bundle = export_admin_backup()
+    log_audit_event(
+        session["email"],
+        "db_backup_exported",
+        target_id="sqlite",
+        old_value="",
+        new_value=f"{len(bundle['complaints'])}_complaints",
+        event_type="admin_action",
+        route="/api/admin/backup",
+        action_taken="downloaded_json_backup",
+    )
+    stamp = iso_utc(utc_now())[:10]
+    return JSONResponse(
+        content=bundle,
+        headers={"Content-Disposition": f'attachment; filename="civicpulse-db-backup-{stamp}.json"'},
+    )
+
+
 @app.patch("/api/complaints/{complaint_id}")
 def api_update_complaint(
     complaint_id: str,
     payload: ComplaintUpdateRequest,
+    background_tasks: BackgroundTasks,
     session: dict = Depends(_require_admin),
 ):
     if payload.status and payload.status not in VALID_STATUSES:
@@ -651,13 +710,26 @@ def api_update_complaint(
     if not updated:
         raise HTTPException(status_code=404, detail=f"Complaint {complaint_id} not found.")
 
-    # Audit every change (status, HITL approval, department reassignment)
+    # Audit every change (status, HITL approval, department reassignment, resolution note)
     if payload.status and payload.status != old["status"]:
         log_audit_event(session["email"], "status_changed", complaint_id, old["status"], payload.status, "admin_action", f"/api/complaints/{complaint_id}", "updated_status")
     if payload.hitlRequired is False and old["hitlRequired"]:
         log_audit_event(session["email"], "hitl_approved", complaint_id, "hitl_pending", "hitl_approved", "admin_action", f"/api/complaints/{complaint_id}", "approved_ai_triage")
     if payload.department and payload.department != old["department"]:
         log_audit_event(session["email"], "department_reassigned", complaint_id, old["department"], payload.department, "admin_action", f"/api/complaints/{complaint_id}", "reassigned_department")
+    if payload.resolutionNote is not None and updated["resolutionNote"] != old["resolutionNote"]:
+        log_audit_event(session["email"], "resolution_note_updated", complaint_id, old["resolutionNote"][:120], updated["resolutionNote"][:120], "admin_action", f"/api/complaints/{complaint_id}", "updated_resolution_note")
+
+    # Queue non-blocking event-based email notifications (deduplicated in SQLite)
+    dept_changed = bool(payload.department and payload.department != old["department"])
+    officer_assigned = bool(payload.assignedOfficer and payload.assignedOfficer.strip() != old["assignedOfficer"])
+    if (payload.status == "Assigned" and old["status"] != "Assigned") or dept_changed or officer_assigned:
+        background_tasks.add_task(send_event_notification, updated, "assigned", updated["status"], updated["resolutionNote"])
+    if payload.status and payload.status != old["status"]:
+        if payload.status == "Resolved":
+            background_tasks.add_task(send_event_notification, updated, "resolved", updated["status"], updated["resolutionNote"])
+        elif payload.status != "Assigned":
+            background_tasks.add_task(send_event_notification, updated, "status_changed", updated["status"], updated["resolutionNote"])
 
     return serialize_admin_complaint(updated)
 

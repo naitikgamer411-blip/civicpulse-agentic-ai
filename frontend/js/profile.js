@@ -80,6 +80,7 @@
                 </div>
               </div>
               <p style="font-size:0.88rem;color:var(--text-secondary);margin-top:0.65rem;">${CivicUI.escapeHtml(c.description)}</p>
+              ${c.resolutionNote ? `<div class="resolution-callout" style="margin-top:0.65rem;"><div class="resolution-callout-label">Latest Action / Resolution Note</div><div>${CivicUI.escapeHtml(c.resolutionNote)}</div></div>` : ''}
               ${c.hasPhoto ? `<div id="ownerPhoto-${CivicUI.escapeHtml(c.id)}" style="margin-top:0.65rem;"></div>` : ''}
               <div style="display:flex;gap:0.5rem;flex-wrap:wrap;margin-top:0.85rem;">
                 <a href="track.html?id=${encodeURIComponent(c.id)}" class="btn btn-secondary btn-sm">View Timeline</a>

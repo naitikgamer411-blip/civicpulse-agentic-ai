@@ -117,7 +117,7 @@
                   <div class="table-filters">
                     <select id="filterCategory" class="form-control" aria-label="Filter by category"><option value="ALL">All Categories</option></select>
                     <select id="filterPriority" class="form-control" aria-label="Filter by priority"><option value="ALL">All Priorities</option><option value="Critical">Critical</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option></select>
-                    <select id="filterStatus" class="form-control" aria-label="Filter by status"><option value="ALL">All Statuses</option><option value="PENDING_GROUP">Pending + Info Requested</option><option value="Pending">Pending Only</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select>
+                    <select id="filterStatus" class="form-control" aria-label="Filter by status"><option value="ALL">All Statuses</option><option value="PENDING_GROUP">Pending + Assigned + Info Req.</option><option value="Pending">Pending Only</option><option value="Assigned">Assigned</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select>
                   </div>
                 </div>
               </div>
@@ -173,19 +173,41 @@
               </div>
               <span id="adminMapStatus" style="font-size:0.8rem;color:var(--text-muted);">Syncing live markers...</span>
             </div>
-            <div class="admin-map-stage"><div id="adminLiveMap"></div></div>
+            <div class="admin-map-stage" style="position:relative;">
+              <div id="adminLiveMap"></div>
+              <div id="adminMapTileNotice" class="tile-fallback-notice" role="status"></div>
+            </div>
           </div>
         </section>
 
         <!-- ANALYTICS -->
         <section id="view-analytics" class="admin-view">
-          <div><h2 style="font-size:1.25rem;">Executive Civic Analytics</h2><p style="font-size:0.88rem;color:var(--text-secondary);">Theme-aware Chart.js visualizations computed from live SQLite records.</p></div>
+          <div><h2 style="font-size:1.25rem;">Civic Data Analytics</h2><p style="font-size:0.88rem;color:var(--text-secondary);">Live SQLite analytics computed via <code>GET /api/admin/analytics</code> — zero hardcoded arrays.</p></div>
+          <div class="analytics-filter-bar" role="region" aria-label="Analytics filters">
+            <div class="analytics-filter-group">
+              <label for="analyticsDeptFilter" class="form-label" style="margin:0;font-size:0.78rem;">Department</label>
+              <select id="analyticsDeptFilter" class="form-control"><option value="ALL">All Departments</option></select>
+            </div>
+            <div class="analytics-filter-group">
+              <label for="analyticsDateFrom" class="form-label" style="margin:0;font-size:0.78rem;">From Date</label>
+              <input type="date" id="analyticsDateFrom" class="form-control" />
+            </div>
+            <div class="analytics-filter-group">
+              <label for="analyticsDateTo" class="form-label" style="margin:0;font-size:0.78rem;">To Date</label>
+              <input type="date" id="analyticsDateTo" class="form-control" />
+            </div>
+            <div style="display:flex;gap:0.5rem;">
+              <button type="button" id="applyAnalyticsFilterBtn" class="btn btn-primary btn-sm">Apply Filters</button>
+              <button type="button" id="resetAnalyticsFilterBtn" class="btn btn-secondary btn-sm">Reset</button>
+            </div>
+            <span id="analyticsMatchSummary" style="margin-left:auto;font-size:0.8rem;color:var(--text-muted);">Loading live metrics...</span>
+          </div>
           <div id="chartFallbackNotice" class="emergency-bar" style="display:none;"><strong>Chart library unavailable:</strong> Chart.js could not be loaded right now.</div>
           <div class="charts-grid">
-            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Complaints by Category</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartCategory"></canvas></div></div></div>
-            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Status Distribution</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartStatus"></canvas></div></div></div>
-            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Department Workload</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartDepartment"></canvas></div></div></div>
-            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Monthly Trends</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartTrends"></canvas></div></div></div>
+            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Complaints by Category</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartCategory"></canvas><div id="emptyChartCategory" class="chart-empty-state">No data yet for selected filter</div></div></div></div>
+            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Monthly Complaint Trend (YYYY-MM)</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartTrends"></canvas><div id="emptyChartTrends" class="chart-empty-state">No data yet for selected filter</div></div></div></div>
+            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Pending vs. Resolved Complaints</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartStatus"></canvas><div id="emptyChartStatus" class="chart-empty-state">No data yet for selected filter</div></div></div></div>
+            <div class="card"><div class="card-header"><h3 style="font-size:1rem;">Average Resolution Time (hrs)</h3></div><div class="card-body"><div class="chart-box"><canvas id="chartResolutionTime"></canvas><div id="emptyChartResolutionTime" class="chart-empty-state">No data yet for selected filter</div></div></div></div>
           </div>
         </section>
 
@@ -230,10 +252,22 @@
               </div>
             </div>
             <div class="card" style="grid-column:1 / -1;">
-              <div class="card-header"><h3 style="font-size:1rem;">Protected Dataset Maintenance</h3></div>
-              <div class="card-body" style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
-                <div><div style="font-weight:600;font-size:0.92rem;">Reset SQLite to 12 Seeded Records</div><div style="font-size:0.84rem;color:var(--text-secondary);">Requires Admin Bearer token and typed <strong>RESET</strong> confirmation.</div></div>
-                <button type="button" id="openResetModalBtn" class="btn btn-danger-outline btn-sm">Reset Dataset</button>
+              <div class="card-header"><h3 style="font-size:1rem;">Protected Dataset Maintenance &amp; Backup</h3></div>
+              <div class="card-body" style="display:flex;flex-direction:column;gap:1rem;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;padding-bottom:0.85rem;border-bottom:1px solid var(--border-color);">
+                  <div>
+                    <div style="font-weight:600;font-size:0.92rem;">Download SQLite Backup (JSON Export)</div>
+                    <div style="font-size:0.83rem;color:var(--text-secondary);">Exports complaints, audit logs, notification logs, and account metadata (excludes password hashes, salts &amp; session tokens).</div>
+                  </div>
+                  <button type="button" id="downloadDbBackupBtn" class="btn btn-primary btn-sm">Download DB Backup</button>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap;">
+                  <div><div style="font-weight:600;font-size:0.92rem;">Reset SQLite to 12 Seeded Records</div><div style="font-size:0.84rem;color:var(--text-secondary);">Requires Admin Bearer token and typed <strong>RESET</strong> confirmation.</div></div>
+                  <button type="button" id="openResetModalBtn" class="btn btn-danger-outline btn-sm">Reset Dataset</button>
+                </div>
+                <div style="font-size:0.79rem;color:var(--text-muted);padding:0.65rem 0.85rem;border-radius:8px;background:var(--bg-surface-alt);">
+                  <strong>Persistence Note:</strong> Render Free Tier containers reset local SQLite (<code>data/civicpulse.db</code>) on restart/redeploy. Download a JSON backup before demos or any future staging migration to PostgreSQL.
+                </div>
               </div>
             </div>
           </div>
@@ -288,7 +322,7 @@
         <div class="review-controls-panel">
           <div class="review-controls-grid">
             <div><label for="reviewDeptSelect" class="form-label" style="margin-bottom:0.35rem;">Department</label><select id="reviewDeptSelect" class="form-control"></select></div>
-            <div><label for="reviewStatusSelect" class="form-label" style="margin-bottom:0.35rem;">Workflow Status</label><select id="reviewStatusSelect" class="form-control"><option value="Pending">Pending</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select></div>
+            <div><label for="reviewStatusSelect" class="form-label" style="margin-bottom:0.35rem;">Workflow Status</label><select id="reviewStatusSelect" class="form-control"><option value="Pending">Pending</option><option value="Assigned">Assigned</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select></div>
           </div>
           <div><label for="reviewOfficerInput" class="form-label" style="margin-bottom:0.35rem;">Assigned Officer (Internal)</label><input type="text" id="reviewOfficerInput" class="form-control" placeholder="e.g., R. Sharma (Zone B)" /></div>
           <div><label for="reviewResolutionNote" class="form-label" style="margin-bottom:0.35rem;">Resolution / Action Note</label><textarea id="reviewResolutionNote" class="form-control" rows="2" style="min-height:70px;"></textarea></div>

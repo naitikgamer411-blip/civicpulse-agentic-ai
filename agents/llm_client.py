@@ -20,7 +20,7 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
 
 def _sanitize_api_key(raw: Optional[str]) -> str:
-    key = (raw or "").strip()
+    key = (raw or "").lstrip("\ufeff").strip()
     if key.startswith("GEMINI_API_KEY="):
         key = key.split("=", 1)[1].strip()
     key = key.strip('"').strip("'").strip()
@@ -108,12 +108,14 @@ class GeminiClient:
                 from google import genai  # type: ignore
 
                 self._client = genai.Client(api_key=self.api_key)
+                print(f"[llm_client] Gemini client initialized (model={self.model}, key_len={len(self.api_key)})")
             except Exception as exc:
                 self.last_error = _sanitize_error_reason(exc)
                 print(f"[llm_client] Init failed: {self.last_error}")
                 self._client = None
         else:
             self.last_error = "GEMINI_API_KEY is not configured."
+            print("[llm_client] Fallback mode active: GEMINI_API_KEY is not configured.")
 
     @property
     def is_live(self) -> bool:

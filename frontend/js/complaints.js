@@ -82,12 +82,26 @@
     const totalEl = document.getElementById('statTotal');
     if (!totalEl) return;
     const res = await CivicAPI.getStats();
-    if (!res.ok || !res.data) return;
+    if (!res.ok || !res.data || typeof res.data.total !== 'number') {
+      totalEl.textContent = 'No data yet';
+      ['statPending', 'statProgress', 'statResolved'].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = 'No data yet';
+      });
+      return;
+    }
     const s = res.data;
-    totalEl.textContent = String(s.total);
-    document.getElementById('statPending').textContent = String(s.pending);
-    document.getElementById('statProgress').textContent = String(s.inProgress);
-    document.getElementById('statResolved').textContent = String(s.resolved);
+    if (s.total === 0) {
+      totalEl.textContent = '0';
+      document.getElementById('statPending').textContent = '0';
+      document.getElementById('statProgress').textContent = '0';
+      document.getElementById('statResolved').textContent = '0';
+    } else {
+      totalEl.textContent = String(s.total);
+      document.getElementById('statPending').textContent = String(s.pending);
+      document.getElementById('statProgress').textContent = String(s.inProgress);
+      document.getElementById('statResolved').textContent = String(s.resolved);
+    }
     const clk = document.getElementById('serverClockBadge');
     if (clk && s.serverTimeUtc) {
       clk.textContent = `Server: ${CivicUI.formatDate(s.serverTimeUtc, true)}`;
@@ -224,10 +238,19 @@
         return;
       }
       leafletMap = L.map('cityMap').setView([DEFAULT_COORDS[1], DEFAULT_COORDS[0]], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      const homeTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
         attribution: '&copy; OpenStreetMap contributors',
         maxZoom: 19
       }).addTo(leafletMap);
+      let homeTileNotice = document.getElementById('cityMapTileNotice');
+      if (!homeTileNotice && container.parentElement) {
+        homeTileNotice = document.createElement('div');
+        homeTileNotice.id = 'cityMapTileNotice';
+        homeTileNotice.className = 'tile-fallback-notice';
+        homeTileNotice.setAttribute('role', 'status');
+        container.parentElement.appendChild(homeTileNotice);
+      }
+      CivicUI.attachTileFallback(homeTiles, homeTileNotice);
       leafletLayer = L.layerGroup().addTo(leafletMap);
       hideLoading();
       setTimeout(() => leafletMap.invalidateSize(), 150);
@@ -457,7 +480,17 @@
 
     if (document.getElementById('locationPickerMap') && typeof window.L !== 'undefined') {
       pickerMap = L.map('locationPickerMap').setView([DEFAULT_COORDS[1], DEFAULT_COORDS[0]], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(pickerMap);
+      const pickerTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(pickerMap);
+      const pickerEl = document.getElementById('locationPickerMap');
+      let pickerTileNotice = document.getElementById('pickerTileNotice');
+      if (!pickerTileNotice && pickerEl.parentElement) {
+        pickerTileNotice = document.createElement('div');
+        pickerTileNotice.id = 'pickerTileNotice';
+        pickerTileNotice.className = 'tile-fallback-notice';
+        pickerTileNotice.setAttribute('role', 'status');
+        pickerEl.parentElement.appendChild(pickerTileNotice);
+      }
+      CivicUI.attachTileFallback(pickerTiles, pickerTileNotice);
       pickerMarker = L.marker([DEFAULT_COORDS[1], DEFAULT_COORDS[0]], { draggable: true }).addTo(pickerMap);
       setTimeout(() => pickerMap.invalidateSize(), 150);
 

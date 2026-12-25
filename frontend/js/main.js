@@ -37,7 +37,7 @@
       { value: 'Other', label: 'Other', department: 'Municipal Operations', basePriority: 'Low', description: 'Signage upkeep and general civic issues' }
     ],
     departments: ['Municipal Operations', 'Roads & Infrastructure', 'Sanitation & Waste', 'Stormwater & Drainage', 'Street Lighting & Power', 'Water Works'],
-    statuses: ['Pending', 'Info Requested', 'In Progress', 'Resolved'],
+    statuses: ['Pending', 'Assigned', 'Info Requested', 'In Progress', 'Resolved'],
     priorities: ['Low', 'Medium', 'High', 'Critical'],
     slaRules: { Critical: { hours: 12 }, High: { hours: 24 }, Medium: { hours: 48 }, Low: { hours: 72 } }
   };
@@ -206,6 +206,16 @@
     adminMe() { return this.request('/admin/me', {}, CivicAuth.getAdminToken()); },
     adminListComplaints() { return this.request('/admin/complaints', {}, CivicAuth.getAdminToken()); },
     adminAuditLogs() { return this.request('/admin/audit-logs', {}, CivicAuth.getAdminToken()); },
+    adminAnalytics(params = {}) {
+      const qs = new URLSearchParams();
+      if (params.department && params.department !== 'ALL') qs.set('department', params.department);
+      if (params.dateFrom) qs.set('date_from', params.dateFrom);
+      if (params.dateTo) qs.set('date_to', params.dateTo);
+      const q = qs.toString();
+      return this.request(`/admin/analytics${q ? '?' + q : ''}`, {}, CivicAuth.getAdminToken());
+    },
+    adminBackup() { return this.request('/admin/backup', {}, CivicAuth.getAdminToken()); },
+    adminNotifications() { return this.request('/admin/notifications', {}, CivicAuth.getAdminToken()); },
     adminUpdateComplaint(id, payload) { return this.request(`/complaints/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(payload) }, CivicAuth.getAdminToken()); },
     adminReset(confirm) { return this.request('/admin/reset', { method: 'POST', body: JSON.stringify({ confirm }) }, CivicAuth.getAdminToken()); },
 
@@ -296,8 +306,18 @@
       return d.toLocaleDateString('en-IN', opts);
     },
     getStatusBadge(status) {
-      const map = { Pending: 'badge-pending', 'In Progress': 'badge-progress', Resolved: 'badge-resolved', 'Info Requested': 'badge-info-req' };
+      const map = { Pending: 'badge-pending', Assigned: 'badge-assigned', 'In Progress': 'badge-progress', Resolved: 'badge-resolved', 'Info Requested': 'badge-info-req' };
       return `<span class="badge ${map[status] || 'badge-pending'}"><span class="badge-dot"></span>${this.escapeHtml(status)}</span>`;
+    },
+    attachTileFallback(tileLayer, noticeEl, message = 'Map tiles temporarily unavailable — coordinates are still synced.') {
+      if (!tileLayer || !noticeEl) return;
+      let errCount = 0;
+      let loadedAny = false;
+      const show = () => { noticeEl.textContent = message; noticeEl.style.display = 'block'; };
+      const hide = () => { noticeEl.style.display = 'none'; };
+      const timer = setTimeout(() => { if (!loadedAny) show(); }, 6000);
+      tileLayer.on('tileload', () => { loadedAny = true; errCount = 0; clearTimeout(timer); hide(); });
+      tileLayer.on('tileerror', () => { errCount++; if (errCount >= 2 && !loadedAny) show(); });
     },
     getPriorityBadge(priority) {
       const map = { Critical: 'badge-prio-critical', High: 'badge-prio-high', Medium: 'badge-prio-medium', Low: 'badge-prio-low' };

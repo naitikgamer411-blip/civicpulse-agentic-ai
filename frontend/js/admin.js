@@ -67,6 +67,11 @@
     if (deptSel) {
       deptSel.innerHTML = meta.departments.map((d) => `<option value="${CivicUI.escapeHtml(d)}">${CivicUI.escapeHtml(d)}</option>`).join('');
     }
+    const analyticsDeptSel = document.getElementById('analyticsDeptFilter');
+    if (analyticsDeptSel) {
+      analyticsDeptSel.innerHTML = `<option value="ALL">All Departments</option>` +
+        meta.departments.map((d) => `<option value="${CivicUI.escapeHtml(d)}">${CivicUI.escapeHtml(d)}</option>`).join('');
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -223,6 +228,15 @@
     if (refreshAudit) refreshAudit.addEventListener('click', loadAuditLogs);
     const mapRefresh = document.getElementById('adminMapRefreshBtn');
     if (mapRefresh) mapRefresh.addEventListener('click', async () => { await loadAdminData(); renderAdminMap(true); CivicUI.toast('Map synced from SQLite.', 'info'); });
+    const applyAna = document.getElementById('applyAnalyticsFilterBtn');
+    if (applyAna) applyAna.addEventListener('click', () => renderCharts());
+    const resetAna = document.getElementById('resetAnalyticsFilterBtn');
+    if (resetAna) resetAna.addEventListener('click', () => {
+      const d = document.getElementById('analyticsDeptFilter'); if (d) d.value = 'ALL';
+      const f = document.getElementById('analyticsDateFrom'); if (f) f.value = '';
+      const t = document.getElementById('analyticsDateTo'); if (t) t.value = '';
+      renderCharts();
+    });
   }
 
   /* ------------------------------------------------------------------------
@@ -249,21 +263,21 @@
   function updateCounts() {
     const list = state.complaints;
     const total = list.length;
-    const pending = list.filter((c) => c.status === 'Pending' || c.status === 'Info Requested').length;
+    const pending = list.filter((c) => c.status === 'Pending' || c.status === 'Assigned' || c.status === 'Info Requested').length;
     const prog = list.filter((c) => c.status === 'In Progress').length;
     const res = list.filter((c) => c.status === 'Resolved').length;
     const breached = list.filter((c) => (c.sla || {}).key === 'breached').length;
     const atRisk = list.filter((c) => (c.sla || {}).key === 'at-risk').length;
-    const comp = total > 0 ? Math.round(((total - breached) / total) * 100) : 100;
+    const comp = total > 0 ? Math.round(((total - breached) / total) * 100) : 0;
     const rated = list.filter((c) => c.rating && c.rating.score);
-    const avg = rated.length ? (rated.reduce((s, c) => s + c.rating.score, 0) / rated.length).toFixed(1) : '—';
+    const avg = rated.length ? (rated.reduce((s, c) => s + c.rating.score, 0) / rated.length).toFixed(1) : 'No data yet';
 
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
     set('kpiTotal', total); set('kpiPending', pending); set('kpiProgress', prog); set('kpiResolved', res);
-    set('kpiSlaCompliance', `${comp}%`);
-    set('kpiSlaBreakdown', `${breached} breached • ${atRisk} at risk`);
-    set('kpiAvgRating', avg === '—' ? '—' : `${avg} ★`);
-    set('kpiRatingMeta', `Based on ${rated.length} reviews`);
+    set('kpiSlaCompliance', total > 0 ? `${comp}%` : 'No data yet');
+    set('kpiSlaBreakdown', total > 0 ? `${breached} breached • ${atRisk} at risk` : 'No data yet');
+    set('kpiAvgRating', avg === 'No data yet' ? 'No data yet' : `${avg} ★`);
+    set('kpiRatingMeta', rated.length ? `Based on ${rated.length} reviews` : 'No reviews yet');
     set('navCountAll', total); set('navCountPending', pending); set('navCountProgress', prog); set('navCountResolved', res);
   }
 
@@ -274,7 +288,7 @@
     if (state.priority !== 'ALL') list = list.filter((c) => c.priority === state.priority);
     if (state.status !== 'ALL') {
       list = state.status === 'PENDING_GROUP'
-        ? list.filter((c) => c.status === 'Pending' || c.status === 'Info Requested')
+        ? list.filter((c) => c.status === 'Pending' || c.status === 'Assigned' || c.status === 'Info Requested')
         : list.filter((c) => c.status === state.status);
     }
     if (state.search) {
@@ -488,7 +502,8 @@
     if (!el || typeof window.L === 'undefined') return;
     if (!adminMap) {
       adminMap = L.map('adminLiveMap').setView([CivicUI.DEFAULT_COORDS[1], CivicUI.DEFAULT_COORDS[0]], 12);
-      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(adminMap);
+      const adminTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(adminMap);
+      CivicUI.attachTileFallback(adminTiles, document.getElementById('adminMapTileNotice'));
       adminLayer = L.layerGroup().addTo(adminMap);
     }
     adminMap.invalidateSize();
@@ -508,34 +523,102 @@
     document.getElementById('adminMapStatus').textContent = `Synced ${pts.length} live markers`;
   }
 
-  function renderCharts() {
+  function toggleChartEmpty(canvasId, emptyId, isEmpty) {
+    const canvas = document.getElementById(canvasId);
+    const empty = document.getElementById(emptyId);
+    if (canvas) canvas.style.display = isEmpty ? 'none' : 'block';
+    if (empty) empty.style.display = isEmpty ? 'flex' : 'none';
+  }
+
+  async function renderCharts() {
     const fb = document.getElementById('chartFallbackNotice');
-    if (typeof window.Chart === 'undefined') { fb.style.display = 'flex'; return; }
-    fb.style.display = 'none';
+    if (typeof window.Chart === 'undefined') { if (fb) fb.style.display = 'flex'; return; }
+    if (fb) fb.style.display = 'none';
     Object.values(state.charts).forEach((ch) => ch && ch.destroy && ch.destroy());
+    state.charts = {};
+
+    const department = (document.getElementById('analyticsDeptFilter') || {}).value || 'ALL';
+    const dateFrom = (document.getElementById('analyticsDateFrom') || {}).value || '';
+    const dateTo = (document.getElementById('analyticsDateTo') || {}).value || '';
+    const summaryEl = document.getElementById('analyticsMatchSummary');
+    if (summaryEl) summaryEl.textContent = 'Querying SQLite analytics...';
+
+    const res = await CivicAPI.adminAnalytics({ department, dateFrom, dateTo });
+    if (!res.ok || !res.data) {
+      if (summaryEl) summaryEl.textContent = res.error || 'Unable to load analytics.';
+      toggleChartEmpty('chartCategory', 'emptyChartCategory', true);
+      toggleChartEmpty('chartTrends', 'emptyChartTrends', true);
+      toggleChartEmpty('chartStatus', 'emptyChartStatus', true);
+      toggleChartEmpty('chartResolutionTime', 'emptyChartResolutionTime', true);
+      return;
+    }
+
+    const d = res.data;
+    if (summaryEl) {
+      const skipNote = d.skippedMissingResolvedAt > 0 ? ` • ${d.skippedMissingResolvedAt} resolved missing timestamp` : '';
+      summaryEl.textContent = `${d.totalMatched} matching ticket${d.totalMatched === 1 ? '' : 's'}${skipNote}`;
+    }
+
     const dark = CivicTheme.getActive() === 'dark';
     const text = dark ? '#cbd5e1' : '#334155';
     const grid = dark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.08)';
-    const cats = CivicMeta.get().categories.map((c) => c.value);
-    const depts = CivicMeta.get().departments;
-    const list = state.complaints;
 
-    state.charts.cat = new Chart(document.getElementById('chartCategory'), {
-      type: 'bar', data: { labels: cats, datasets: [{ data: cats.map((k) => list.filter((c) => c.category === k).length), backgroundColor: dark ? '#3b82f6' : '#1d4ed8', borderRadius: 6 }] },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: text }, grid: { display: false } }, y: { beginAtZero: true, ticks: { stepSize: 1, color: text }, grid: { color: grid } } } }
-    });
-    state.charts.status = new Chart(document.getElementById('chartStatus'), {
-      type: 'doughnut', data: { labels: ['Pending', 'Info Requested', 'In Progress', 'Resolved'], datasets: [{ data: ['Pending', 'Info Requested', 'In Progress', 'Resolved'].map((s) => list.filter((c) => c.status === s).length), backgroundColor: ['#d97706', '#dc2626', '#2563eb', '#059669'] }] },
-      options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: text } } } }
-    });
-    state.charts.dept = new Chart(document.getElementById('chartDepartment'), {
-      type: 'bar', data: { labels: depts, datasets: [{ label: 'Open', data: depts.map((d) => list.filter((c) => c.department === d && c.status !== 'Resolved').length), backgroundColor: '#f59e0b' }, { label: 'Resolved', data: depts.map((d) => list.filter((c) => c.department === d && c.status === 'Resolved').length), backgroundColor: '#10b981' }] },
-      options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, scales: { x: { stacked: true, ticks: { stepSize: 1, color: text }, grid: { color: grid } }, y: { stacked: true, ticks: { color: text }, grid: { display: false } } } }
-    });
-    state.charts.trend = new Chart(document.getElementById('chartTrends'), {
-      type: 'line', data: { labels: ['Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'], datasets: [{ label: 'Submitted', data: [42, 58, 51, 47, 63, list.length + 38], borderColor: '#3b82f6', tension: 0.35 }, { label: 'Resolved', data: [36, 49, 46, 44, 57, list.filter((c) => c.status === 'Resolved').length + 28], borderColor: '#10b981', tension: 0.35 }] },
-      options: { responsive: true, maintainAspectRatio: false, scales: { x: { ticks: { color: text }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: text }, grid: { color: grid } } } }
-    });
+    // 1. Complaints by Category (Bar)
+    const catEmpty = !d.byCategory.some((x) => x.count > 0);
+    toggleChartEmpty('chartCategory', 'emptyChartCategory', catEmpty);
+    if (!catEmpty) {
+      state.charts.cat = new Chart(document.getElementById('chartCategory'), {
+        type: 'bar',
+        data: { labels: d.byCategory.map((x) => x.category), datasets: [{ label: 'Complaints', data: d.byCategory.map((x) => x.count), backgroundColor: dark ? '#3b82f6' : '#1d4ed8', borderRadius: 6 }] },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: text }, grid: { display: false } }, y: { beginAtZero: true, ticks: { stepSize: 1, color: text }, grid: { color: grid } } } }
+      });
+    }
+
+    // 2. Monthly Complaint Trend (Line, YYYY-MM)
+    const trendEmpty = d.monthlyTrend.length === 0;
+    toggleChartEmpty('chartTrends', 'emptyChartTrends', trendEmpty);
+    if (!trendEmpty) {
+      state.charts.trend = new Chart(document.getElementById('chartTrends'), {
+        type: 'line',
+        data: {
+          labels: d.monthlyTrend.map((x) => x.month),
+          datasets: [
+            { label: 'Submitted', data: d.monthlyTrend.map((x) => x.submitted), borderColor: '#3b82f6', backgroundColor: 'rgba(59,130,246,0.14)', fill: true, tension: 0.3 },
+            { label: 'Resolved', data: d.monthlyTrend.map((x) => x.resolved), borderColor: '#10b981', backgroundColor: 'rgba(16,185,129,0.12)', fill: true, tension: 0.3 }
+          ]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: text } } }, scales: { x: { ticks: { color: text }, grid: { display: false } }, y: { beginAtZero: true, ticks: { stepSize: 1, color: text }, grid: { color: grid } } } }
+      });
+    }
+
+    // 3. Pending vs Resolved Complaints (Doughnut)
+    const pr = d.pendingVsResolved;
+    const prEmpty = pr.total === 0;
+    toggleChartEmpty('chartStatus', 'emptyChartStatus', prEmpty);
+    if (!prEmpty) {
+      state.charts.status = new Chart(document.getElementById('chartStatus'), {
+        type: 'doughnut',
+        data: {
+          labels: ['Pending / Assigned / Info', 'In Progress', 'Resolved'],
+          datasets: [{ data: [pr.pending, pr.inProgress, pr.resolved], backgroundColor: ['#d97706', '#2563eb', '#059669'] }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: text } } } }
+      });
+    }
+
+    // 4. Average Resolution Time (hours per category, resolved tickets only)
+    const resEmpty = d.avgResolutionTime.length === 0;
+    toggleChartEmpty('chartResolutionTime', 'emptyChartResolutionTime', resEmpty);
+    if (!resEmpty) {
+      state.charts.resTime = new Chart(document.getElementById('chartResolutionTime'), {
+        type: 'bar',
+        data: {
+          labels: d.avgResolutionTime.map((x) => x.category),
+          datasets: [{ label: 'Avg Hours to Resolve', data: d.avgResolutionTime.map((x) => x.avgHours), backgroundColor: dark ? '#10b981' : '#059669', borderRadius: 6 }]
+        },
+        options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { ticks: { color: text }, grid: { display: false } }, y: { beginAtZero: true, ticks: { color: text }, grid: { color: grid } } } }
+      });
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -553,6 +636,24 @@
     compact.addEventListener('change', () => { const n = { ...CivicSettings.get(), compactTable: compact.checked }; CivicSettings.save(n); applySettings(n); });
     aiH.addEventListener('change', () => CivicSettings.save({ ...CivicSettings.get(), showAiHints: aiH.checked }));
     rows.addEventListener('change', () => { CivicSettings.save({ ...CivicSettings.get(), rowsPerPage: Number(rows.value) }); state.page = 1; renderTable(); });
+
+    const backupBtn = document.getElementById('downloadDbBackupBtn');
+    if (backupBtn) {
+      backupBtn.addEventListener('click', async () => {
+        const res = await CivicAPI.adminBackup();
+        if (!res.ok || !res.data) { CivicUI.toast(res.error || 'Backup export failed.', 'error'); return; }
+        const blob = new Blob([JSON.stringify(res.data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `civicpulse-db-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(url);
+        CivicUI.toast('Downloaded SQLite JSON backup.', 'success');
+      });
+    }
 
     const openReset = document.getElementById('openResetModalBtn');
     const resetInput = document.getElementById('resetConfirmInput');

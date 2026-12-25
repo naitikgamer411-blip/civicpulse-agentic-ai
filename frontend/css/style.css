@@ -3524,6 +3524,7 @@ body.density-compact .data-table th {
 
 /* Two-Way Location Pin Picker Map (complaint.html) */
 .picker-map-shell {
+  position: relative;
   margin-top: var(--space-2);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
@@ -3867,4 +3868,68 @@ body.density-compact .data-table th {
   object-fit: cover;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
+}
+
+/* --------------------------------------------------------------------------
+   CivicPulse v2.1 Enhancements: Assigned Badge, Tile Fallback, Analytics Bar
+   -------------------------------------------------------------------------- */
+.badge-assigned {
+  background: rgba(99, 102, 241, 0.14);
+  color: #4f46e5;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+}
+[data-theme="dark"] .badge-assigned {
+  background: rgba(129, 140, 248, 0.18);
+  color: #a5b4fc;
+  border-color: rgba(129, 140, 248, 0.34);
+}
+.badge-assigned .badge-dot { background: currentColor; }
+
+.tile-fallback-notice {
+  display: none;
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  z-index: 650;
+  padding: 0.55rem 0.85rem;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.88);
+  color: #f8fafc;
+  font-size: 0.82rem;
+  font-weight: 500;
+  text-align: center;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.analytics-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-end;
+  padding: var(--space-4);
+  margin-bottom: var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+.analytics-filter-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 150px;
+}
+.chart-empty-state {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  height: 100%;
+  min-height: 220px;
+  padding: 1rem;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  font-weight: 500;
+  border: 1px dashed var(--border-color);
+  border-radius: 10px;
 }

@@ -18,8 +18,9 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from security.guardrails import hash_password, verify_password
+from security.guardrails import hash_password, redact_pii, verify_password
 from tools.sla_tools import (
+    CANONICAL_CATEGORIES,
     CATEGORY_DEPT_MAP,
     DEFAULT_COORDS,
     calculate_sla_deadline,
@@ -606,6 +607,27 @@ def init_db() -> None:
         _ensure_column(conn, "complaints", "contact_private", "TEXT DEFAULT ''")
         _ensure_column(conn, "complaints", "photo_path", "TEXT")
         _ensure_column(conn, "complaints", "emergency_flag", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "complaints", "resolved_at", "TEXT")
+
+        # Backfill resolved_at for existing Resolved rows that lacked it
+        conn.execute(
+            "UPDATE complaints SET resolved_at = updated_at WHERE status = 'Resolved' AND (resolved_at IS NULL OR resolved_at = '')"
+        )
+
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS notification_logs (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                complaint_id TEXT NOT NULL,
+                event_type TEXT NOT NULL,
+                status_value TEXT NOT NULL,
+                delivery_state TEXT NOT NULL,
+                error_summary TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                UNIQUE(complaint_id, event_type, status_value)
+            )
+            """
+        )
 
         conn.execute(
             """
@@ -674,8 +696,8 @@ def _insert_complaint_row(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None
             submitted_at, updated_at, evidence_data_url,
             ai_analysis_json, timeline_json, agent_trace_json,
             hitl_required, hitl_reason,
-            user_id, contact_private, photo_path, emergency_flag
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            user_id, contact_private, photo_path, emergency_flag, resolved_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             rec["id"],
@@ -709,6 +731,7 @@ def _insert_complaint_row(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None
             rec.get("contactPrivate", ""),
             rec.get("photoPath"),
             1 if rec.get("emergencyFlag") else 0,
+            rec.get("resolvedAt") or (rec.get("updatedAt") if rec.get("status") == "Resolved" else None),
         ),
     )
 
@@ -743,6 +766,7 @@ def _row_to_internal(row: sqlite3.Row) -> Dict[str, Any]:
         "rating": rating,
         "submittedAt": row["submitted_at"],
         "updatedAt": row["updated_at"],
+        "resolvedAt": row["resolved_at"] if "resolved_at" in row.keys() else None,
         "aiAnalysis": json.loads(row["ai_analysis_json"] or "{}"),
         "timeline": json.loads(row["timeline_json"] or "[]"),
         "agentTrace": json.loads(row["agent_trace_json"] or "[]"),
@@ -779,6 +803,7 @@ def serialize_public_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "rating": {"score": c["rating"]["score"], "submittedAt": c["rating"]["submittedAt"]} if c.get("rating") else None,
         "submittedAt": c["submittedAt"],
         "updatedAt": c["updatedAt"],
+        "resolvedAt": c.get("resolvedAt"),
         "hasPhoto": bool(c.get("photoPath")),
         "emergencyFlag": bool(c.get("emergencyFlag")),
         "hitlRequired": bool(c.get("hitlRequired")),
@@ -808,6 +833,7 @@ def serialize_admin_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "rating": c["rating"],
         "submittedAt": c["submittedAt"],
         "updatedAt": c["updatedAt"],
+        "resolvedAt": c.get("resolvedAt"),
         "hasPhoto": bool(c.get("photoPath")),
         "photoUrl": c.get("photoUrl"),
         "emergencyFlag": bool(c.get("emergencyFlag")),
@@ -842,6 +868,7 @@ def serialize_owner_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "rating": c["rating"],
         "submittedAt": c["submittedAt"],
         "updatedAt": c["updatedAt"],
+        "resolvedAt": c.get("resolvedAt"),
         "hasPhoto": bool(c.get("photoPath")),
         "photoUrl": c.get("photoUrl"),
         "emergencyFlag": bool(c.get("emergencyFlag")),
@@ -1140,19 +1167,44 @@ def update_complaint(
     new_status = status or existing["status"]
     new_dept = department or existing["department"]
     new_officer = assigned_officer if assigned_officer is not None else existing["assignedOfficer"]
-    new_note = resolution_note if resolution_note is not None else existing["resolutionNote"]
+    raw_note = resolution_note if resolution_note is not None else existing["resolutionNote"]
+    new_note, _note_redactions = redact_pii(raw_note or "")
+    new_note = new_note.strip()[:1000]
+    safe_timeline_note, _tl_redactions = redact_pii(timeline_note or "")
+    safe_timeline_note = safe_timeline_note.strip()[:500]
     new_hitl = hitl_required if hitl_required is not None else existing["hitlRequired"]
     now_iso = iso_utc(utc_now())
 
-    combined_note = " — ".join(p for p in [timeline_note, new_note] if p)
+    if new_status == "Resolved":
+        new_resolved_at = existing.get("resolvedAt") or now_iso
+    else:
+        new_resolved_at = None
+
+    combined_note = " — ".join(p for p in [safe_timeline_note, new_note] if p)
     timeline = list(existing["timeline"])
     if status:
         for i, step in enumerate(timeline):
             if new_status == "Pending":
                 step["done"] = i < 2
                 step["current"] = i == 2
-                if i == 2 and timeline_note:
-                    step["note"] = timeline_note
+                if i == 2 and safe_timeline_note:
+                    step["note"] = safe_timeline_note
+            elif new_status == "Assigned":
+                if i < 2:
+                    step["done"] = True
+                    step["current"] = False
+                elif i == 2:
+                    step["done"] = True
+                    step["current"] = False
+                    step["date"] = now_iso
+                    step["note"] = combined_note or f"Assigned to {new_dept}."
+                elif i == 3:
+                    step["done"] = False
+                    step["current"] = True
+                    step["note"] = f"Queued for {new_dept} field unit."
+                else:
+                    step["done"] = False
+                    step["current"] = False
             elif new_status == "Info Requested":
                 step["done"] = i < 2
                 step["current"] = i == 2
@@ -1179,7 +1231,7 @@ def update_complaint(
                 step["current"] = False
                 step["date"] = step.get("date") or now_iso
                 if i == 4:
-                    step["note"] = new_note or timeline_note or "Resolved and closed."
+                    step["note"] = new_note or safe_timeline_note or "Resolved and closed."
                 elif i == 2:
                     step["note"] = "Assigned to municipal field unit."
 
@@ -1193,10 +1245,11 @@ def update_complaint(
                    resolution_note = ?,
                    hitl_required = ?,
                    timeline_json = ?,
-                   updated_at = ?
+                   updated_at = ?,
+                   resolved_at = ?
              WHERE id = ?
             """,
-            (new_status, new_dept, new_officer, new_note, 1 if new_hitl else 0, json.dumps(timeline), now_iso, existing["id"]),
+            (new_status, new_dept, new_officer, new_note, 1 if new_hitl else 0, json.dumps(timeline), now_iso, new_resolved_at, existing["id"]),
         )
         conn.commit()
     return get_complaint_internal(existing["id"])
@@ -1267,10 +1320,11 @@ def get_dashboard_stats() -> Dict[str, Any]:
 
     return {
         "total": total,
-        "pending": sum(1 for c in items if c["status"] in ("Pending", "Info Requested")),
+        "pending": sum(1 for c in items if c["status"] in ("Pending", "Assigned", "Info Requested")),
         "inProgress": sum(1 for c in items if c["status"] == "In Progress"),
         "resolved": sum(1 for c in items if c["status"] == "Resolved"),
         "exactPending": sum(1 for c in items if c["status"] == "Pending"),
+        "assignedCount": sum(1 for c in items if c["status"] == "Assigned"),
         "infoRequested": sum(1 for c in items if c["status"] == "Info Requested"),
         "criticalOpen": sum(1 for c in items if c["priority"] == "Critical" and c["status"] != "Resolved"),
         "breachedCount": breached,
@@ -1281,6 +1335,218 @@ def get_dashboard_stats() -> Dict[str, Any]:
         "hitlCount": sum(1 for c in items if c.get("hitlRequired") and c["status"] != "Resolved"),
         "departmentCounts": dept_counts,
         "categoryCounts": cat_counts,
-        "monthlyTrendBase": MONTHLY_TREND_BASE,
         "serverTimeUtc": iso_utc(utc_now()),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Notification Logs (Event Deduplication) & Private Recipient Lookup
+# ---------------------------------------------------------------------------
+def claim_notification_slot(complaint_id: str, event_type: str, status_value: str) -> bool:
+    """Atomically reserve (complaint_id, event_type, status_value). Returns False if duplicate."""
+    try:
+        with _get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO notification_logs (complaint_id, event_type, status_value, delivery_state, error_summary, created_at)
+                VALUES (?, ?, ?, 'pending', '', ?)
+                """,
+                (complaint_id, event_type, status_value, iso_utc(utc_now())),
+            )
+            conn.commit()
+        return True
+    except sqlite3.IntegrityError:
+        return False
+
+
+def finalize_notification_slot(
+    complaint_id: str,
+    event_type: str,
+    status_value: str,
+    delivery_state: str,
+    error_summary: str = "",
+) -> None:
+    with _get_connection() as conn:
+        conn.execute(
+            """
+            UPDATE notification_logs
+               SET delivery_state = ?, error_summary = ?
+             WHERE complaint_id = ? AND event_type = ? AND status_value = ?
+            """,
+            (delivery_state[:32], (error_summary or "")[:160], complaint_id, event_type, status_value),
+        )
+        conn.commit()
+
+
+def get_notification_logs(limit: int = 200) -> List[Dict[str, Any]]:
+    with _get_connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM notification_logs ORDER BY id DESC LIMIT ?",
+            (min(500, max(1, limit)),),
+        ).fetchall()
+    return [
+        {
+            "id": r["id"],
+            "complaintId": r["complaint_id"],
+            "eventType": r["event_type"],
+            "statusValue": r["status_value"],
+            "deliveryState": r["delivery_state"],
+            "errorSummary": r["error_summary"],
+            "createdAt": r["created_at"],
+        }
+        for r in rows
+    ]
+
+
+def get_complaint_recipient_email(complaint_id: str) -> str:
+    """Return private contact email or linked citizen profile email (server-side only)."""
+    with _get_connection() as conn:
+        row = conn.execute(
+            "SELECT contact_private, user_id FROM complaints WHERE UPPER(id) = ?",
+            ((complaint_id or "").strip().upper(),),
+        ).fetchone()
+        if not row:
+            return ""
+        contact = (row["contact_private"] or "").strip()
+        if "@" in contact:
+            return contact
+        if row["user_id"]:
+            u = conn.execute("SELECT email FROM users WHERE id = ?", (row["user_id"],)).fetchone()
+            if u and u["email"]:
+                return u["email"]
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# Live SQLite Analytics (4 Exact Charts — Zero Hardcoded Arrays)
+# ---------------------------------------------------------------------------
+def get_analytics_data(
+    department: Optional[str] = None,
+    date_from: Optional[str] = None,
+    date_to: Optional[str] = None,
+) -> Dict[str, Any]:
+    items = get_all_complaints_internal()
+    dept_filter = (department or "").strip()
+    if dept_filter and dept_filter != "ALL":
+        items = [c for c in items if c["department"] == dept_filter]
+
+    from_dt = parse_iso(f"{date_from}T00:00:00Z") if date_from else None
+    to_dt = parse_iso(f"{date_to}T23:59:59Z") if date_to else None
+    if from_dt or to_dt:
+        filtered: List[Dict[str, Any]] = []
+        for c in items:
+            sub_dt = parse_iso(c["submittedAt"])
+            if not sub_dt:
+                continue
+            if from_dt and sub_dt < from_dt:
+                continue
+            if to_dt and sub_dt > to_dt:
+                continue
+            filtered.append(c)
+        items = filtered
+
+    # 1. Complaints by Category (canonical /api/meta order)
+    cat_order = [c["value"] for c in CANONICAL_CATEGORIES]
+    by_category_map = {cat: 0 for cat in cat_order}
+    for c in items:
+        by_category_map[c["category"]] = by_category_map.get(c["category"], 0) + 1
+    by_category = [{"category": k, "count": by_category_map.get(k, 0)} for k in cat_order]
+
+    # 2. Monthly Complaint Trend (grouped by YYYY-MM from submitted_at)
+    monthly_map: Dict[str, Dict[str, int]] = {}
+    for c in items:
+        sub_dt = parse_iso(c["submittedAt"])
+        if not sub_dt:
+            continue
+        key = sub_dt.strftime("%Y-%m")
+        bucket = monthly_map.setdefault(key, {"submitted": 0, "resolved": 0})
+        bucket["submitted"] += 1
+        if c["status"] == "Resolved":
+            bucket["resolved"] += 1
+    monthly_trend = [
+        {"month": m, "submitted": monthly_map[m]["submitted"], "resolved": monthly_map[m]["resolved"]}
+        for m in sorted(monthly_map.keys())
+    ]
+
+    # 3. Pending vs Resolved Complaints
+    pending_count = sum(1 for c in items if c["status"] in ("Pending", "Assigned", "Info Requested"))
+    in_progress_count = sum(1 for c in items if c["status"] == "In Progress")
+    resolved_count = sum(1 for c in items if c["status"] == "Resolved")
+    pending_vs_resolved = {
+        "pending": pending_count,
+        "inProgress": in_progress_count,
+        "openTotal": pending_count + in_progress_count,
+        "resolved": resolved_count,
+        "total": len(items),
+    }
+
+    # 4. Average Resolution Time (hours per category, strictly from created -> resolved_at)
+    res_buckets: Dict[str, List[float]] = {}
+    skipped_missing_resolved_at = 0
+    for c in items:
+        if c["status"] != "Resolved":
+            continue
+        res_at = c.get("resolvedAt")
+        sub_dt = parse_iso(c["submittedAt"])
+        res_dt = parse_iso(res_at) if res_at else None
+        if not sub_dt or not res_dt:
+            skipped_missing_resolved_at += 1
+            continue
+        hours = (res_dt - sub_dt).total_seconds() / 3600.0
+        if hours < 0:
+            skipped_missing_resolved_at += 1
+            continue
+        res_buckets.setdefault(c["category"], []).append(hours)
+
+    avg_resolution_time = []
+    for cat in cat_order:
+        vals = res_buckets.get(cat, [])
+        if vals:
+            avg_h = round(sum(vals) / len(vals), 1)
+            avg_resolution_time.append({
+                "category": cat,
+                "avgHours": avg_h,
+                "avgDays": round(avg_h / 24.0, 2),
+                "resolvedCount": len(vals),
+            })
+
+    return {
+        "filters": {
+            "department": dept_filter or "ALL",
+            "dateFrom": date_from or "",
+            "dateTo": date_to or "",
+        },
+        "totalMatched": len(items),
+        "byCategory": by_category,
+        "monthlyTrend": monthly_trend,
+        "pendingVsResolved": pending_vs_resolved,
+        "avgResolutionTime": avg_resolution_time,
+        "skippedMissingResolvedAt": skipped_missing_resolved_at,
+        "generatedAtUtc": iso_utc(utc_now()),
+    }
+
+
+def export_admin_backup() -> Dict[str, Any]:
+    """Safe Admin JSON backup of SQLite tables (excludes password_hash, salt, session tokens)."""
+    with _get_connection() as conn:
+        user_rows = conn.execute(
+            "SELECT id, full_name, ward_area, role, created_at FROM users ORDER BY created_at DESC"
+        ).fetchall()
+    return {
+        "backupType": "civicpulse_sqlite_json_backup",
+        "exportedAtUtc": iso_utc(utc_now()),
+        "note": "Excludes password hashes, salts, active session tokens, and raw private contacts.",
+        "complaints": [serialize_admin_complaint(c) for c in get_all_complaints_internal()],
+        "auditLogs": get_audit_logs(limit=500),
+        "notificationLogs": get_notification_logs(limit=500),
+        "citizenAccountsSummary": [
+            {
+                "id": r["id"],
+                "fullName": r["full_name"],
+                "wardArea": r["ward_area"] or "",
+                "role": r["role"],
+                "createdAt": r["created_at"],
+            }
+            for r in user_rows
+        ],
     }
