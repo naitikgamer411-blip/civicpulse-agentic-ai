@@ -4,32 +4,88 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Register Complaint — CivicPulse</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Cpath d='M16 7a6 6 0 0 0-6 6c0 4.5 6 12 6 12s6-7.5 6-12a6 6 0 0 0-6-6Zm0 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z' fill='%23fff'/%3E%3C/svg%3E" />
   <script>
-    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();
+    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=localStorage.getItem('civicpulse_motion')==='reduced'?'reduced':'on';document.documentElement.setAttribute('data-motion',m);}catch(e){}})();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/animations.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="container navbar">
-      <a href="index.html" class="brand"><span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
-      <nav class="nav-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link active" aria-current="page">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a></nav>
+      <a href="index.html" class="brand" aria-label="CivicPulse Home">
+        <span class="brand-mark" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg></span>
+        <span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="index.html" class="nav-link">Home</a>
+        <a href="how-it-works.html" class="nav-link">How It Works</a>
+        <a href="helplines.html" class="nav-link">Helplines</a>
+        <a href="assistant.html" class="nav-link">PulseAI</a>
+        <div class="settings-menu">
+          <button type="button" class="nav-link settings-nav-btn" data-settings-toggle aria-haspopup="menu" aria-expanded="false">Settings <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="settings-popover" role="menu">
+            <div class="settings-pop-section">
+              <div class="settings-pop-label">Theme</div>
+              <div class="seg-choice-row">
+                <button type="button" class="seg-choice-btn" data-theme-choice="light">Light</button>
+                <button type="button" class="seg-choice-btn" data-theme-choice="dark">Dark</button>
+                <button type="button" class="seg-choice-btn" data-theme-choice="system">System</button>
+              </div>
+            </div>
+            <div class="settings-pop-section">
+              <div class="settings-pop-label">UI Animations</div>
+              <div class="seg-choice-row two-col">
+                <button type="button" class="seg-choice-btn" data-motion-choice="on">On</button>
+                <button type="button" class="seg-choice-btn" data-motion-choice="reduced">Reduced</button>
+              </div>
+            </div>
+            <a href="privacy.html" class="settings-pop-link">Privacy Notice &rarr;</a>
+          </div>
+        </div>
+      </nav>
       <div class="nav-actions">
-        <a href="profile.html" class="nav-admin-btn" id="navAccountBtn">Sign Up / Login</a>
-        <div class="theme-menu">
-          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme"><span data-theme-icon></span></button>
-          <div class="theme-dropdown" role="menu"><button type="button" class="theme-option" data-theme-choice="light">Light</button><button type="button" class="theme-option" data-theme-choice="dark">Dark</button><button type="button" class="theme-option" data-theme-choice="system">System</button></div>
+        <div class="account-menu">
+          <a href="profile.html" id="navAccountBtn" class="nav-avatar-btn" aria-label="Sign In or Sign Up" title="Sign In / Sign Up" aria-haspopup="menu" aria-expanded="false">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.8 3.6-6.2 8-6.2s8 2.4 8 6.2"/></svg>
+          </a>
+          <div id="navAccountDropdown" class="account-dropdown" role="menu"></div>
         </div>
         <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobileDrawer"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
   </header>
-  <div id="mobileDrawer" class="mobile-drawer"><nav class="mobile-drawer-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link active">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a><a href="profile.html" class="nav-admin-btn">Sign Up / Login</a></nav></div>
+  <div id="mobileDrawer" class="mobile-drawer" aria-label="Mobile navigation">
+    <nav class="mobile-drawer-links">
+      <a href="index.html" class="nav-link">Home</a>
+      <a href="how-it-works.html" class="nav-link">How It Works</a>
+      <a href="helplines.html" class="nav-link">Helplines</a>
+      <a href="assistant.html" class="nav-link">PulseAI</a>
+      <a href="complaint.html" class="nav-link">Register Complaint</a>
+      <a href="track.html" class="nav-link">Track Complaint</a>
+      <a href="profile.html" id="mobileAccountLink" class="nav-link">Sign In / Sign Up</a>
+      <div style="padding:0.65rem 0.5rem;border-top:1px solid var(--border-color);margin-top:0.3rem;">
+        <div class="settings-pop-label">Theme</div>
+        <div class="seg-choice-row" style="margin-bottom:0.65rem;">
+          <button type="button" class="seg-choice-btn" data-theme-choice="light">Light</button>
+          <button type="button" class="seg-choice-btn" data-theme-choice="dark">Dark</button>
+          <button type="button" class="seg-choice-btn" data-theme-choice="system">System</button>
+        </div>
+        <div class="settings-pop-label">UI Animations</div>
+        <div class="seg-choice-row two-col">
+          <button type="button" class="seg-choice-btn" data-motion-choice="on">On</button>
+          <button type="button" class="seg-choice-btn" data-motion-choice="reduced">Reduced</button>
+        </div>
+      </div>
+    </nav>
+  </div>
+
+  
 
   <main>
     <section class="page-hero">
@@ -38,9 +94,9 @@
           <div>
             <div class="section-eyebrow">Citizen Portal</div>
             <h1>Register a Complaint</h1>
-            <p>Submit civic issues directly to our FastAPI + SQLite backend with 4-agent Gemini triage, policy-grounded SLA deadlines, and GPS pin accuracy.</p>
+            <p>Submit civic issues directly to our CivicPulse portal with smart routing, clear response timelines, and accurate GPS pinning.</p>
           </div>
-          <span class="privacy-shield-badge" title="PII auto-masked before AI analysis • EXIF stripped • No Govt IDs required">
+          <span class="privacy-shield-badge" title="PII auto-masked before AI analysis • privacy-safe • No Govt IDs required">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
             Privacy Shield
           </span>
@@ -80,7 +136,7 @@
                     <option value="Other">Other</option>
                   </select>
                   <div class="form-help">
-                    <span id="suggestedDeptHint">Categories loaded from canonical /api/meta configuration.</span>
+                    <span id="suggestedDeptHint">Categories loaded from available civic services.</span>
                     <span id="autoPriorityHint" class="priority-preview-pill"></span>
                   </div>
                   <div id="categoryError" class="form-error" role="alert"></div>
@@ -91,21 +147,40 @@
                     <span>Complaint Description <span class="required-mark">*</span></span>
                     <span id="descCharCount" class="char-count">0 / 2000</span>
                   </label>
-                  <textarea id="complaintDescription" name="description" class="form-control" maxlength="2000" placeholder="Describe the civic issue clearly (at least 20 characters recommended for accurate 4-agent triage)..." required></textarea>
+                  <textarea id="complaintDescription" name="description" class="form-control" maxlength="2000" placeholder="Describe the civic issue clearly (at least 20 characters recommended for accurate smart routing)..." required></textarea>
                   <div class="form-help"><span>At least 20 characters recommended. Phone numbers, emails, and Govt IDs are auto-redacted before AI triage.</span></div>
                   <div id="descriptionError" class="form-error" role="alert"></div>
                 </div>
 
+                <!-- 1. Pincode (auto-fills Location & Map Pin Preview) -->
+                <div class="form-group">
+                  <label class="form-label" for="complaintPincode"><span>Pincode (6-digit)</span><span class="optional-tag">Auto-fills Area, City &amp; State</span></label>
+                  <input type="text" id="complaintPincode" name="pincode" class="form-control" inputmode="numeric" maxlength="6" pattern="\d{6}" placeholder="e.g., 201013 or 110018" autocomplete="postal-code" style="max-width:260px;" />
+                  <div id="pincodeLookupStatus" class="gps-status">Enter a 6-digit Indian pincode to auto-fill Location and jump the map preview.</div>
+                  <div id="pincodeError" class="form-error" role="alert"></div>
+                </div>
+
+                <!-- 2. Location (Area / City / State) — auto-filled by Pincode or Live Location -->
+                <div class="form-group">
+                  <label class="form-label" for="complaintLocation"><span>Location (Area / City / State) <span class="required-mark">*</span></span></label>
+                  <div class="location-input-group">
+                    <input type="text" id="complaintLocation" name="location" class="form-control" placeholder="e.g., Govindpuram, Ghaziabad, Uttar Pradesh" required />
+                    <input type="hidden" id="complaintLat" name="latitude" />
+                    <input type="hidden" id="complaintLng" name="longitude" />
+                    <button type="button" id="geocodeBtn" class="gps-btn" title="Locate typed address on map">Locate</button>
+                    <button type="button" id="useGpsBtn" class="gps-btn gps-btn-live" title="Use high-accuracy device GPS">Use My Live Location</button>
+                  </div>
+                  <div id="gpsStatus" class="gps-status">Auto-filled from Pincode or click <strong>Use My Live Location</strong> — you can still edit manually.</div>
+                  <div id="pickerSearchResults" class="map-search-results" role="listbox" aria-label="Matching address results"></div>
+                  <div id="locationError" class="form-error" role="alert"></div>
+                </div>
+
+                <!-- 3. Street / Colony / House Area (separate field) & Landmark -->
                 <div class="form-row">
                   <div class="form-group">
-                    <label class="form-label" for="complaintLocation"><span>Location / Street Area <span class="required-mark">*</span></span></label>
-                    <div class="location-input-group">
-                      <input type="text" id="complaintLocation" name="location" class="form-control" placeholder="e.g., Connaught Place Outer Circle" required />
-                      <button type="button" id="geocodeBtn" class="gps-btn" title="Locate typed address on map">Locate</button>
-                      <button type="button" id="useGpsBtn" class="gps-btn" title="Use high-accuracy device GPS">Use GPS</button>
-                    </div>
-                    <div id="gpsStatus" class="gps-status">Why location? Exact coordinates route the right ward field unit and enable nearby duplicate checks.</div>
-                    <div id="locationError" class="form-error" role="alert"></div>
+                    <label class="form-label" for="complaintStreetArea"><span>Street / Colony / House Area <span class="required-mark">*</span></span></label>
+                    <input type="text" id="complaintStreetArea" name="street_area" class="form-control" placeholder="e.g., Street No. 4, Block B, Near Park" required />
+                    <div id="streetAreaError" class="form-error" role="alert"></div>
                   </div>
                   <div class="form-group">
                     <label class="form-label" for="complaintLandmark"><span>Landmark</span><span class="optional-tag">Optional</span></label>
@@ -113,27 +188,18 @@
                   </div>
                 </div>
 
-                <!-- Two-Way Interactive Leaflet / Optional Google Maps Pin Picker -->
+                <!-- Two-Way Interactive Leaflet Pin Picker (coordinates stay strictly hidden) -->
                 <div class="form-group">
                   <label class="form-label">
-                    <span>Exact Map Pin Location</span>
-                    <span id="coordSourceBadge" class="coord-source-pill fallback">Default City Fallback</span>
+                    <span>Map Pin Preview</span>
+                    <span id="coordSourceBadge" class="coord-source-pill fallback">Auto-matched on Submit</span>
                   </label>
                   <div class="picker-map-shell">
-                    <div id="locationPickerMap" aria-label="Click or drag pin to select exact complaint location"></div>
+                    <div id="locationPickerMap" aria-label="Click or drag pin to refine complaint location"></div>
+                    <div id="pickerTileNotice" class="tile-fallback-notice" role="status"></div>
                     <div class="picker-map-footer">
-                      <span>Click map or drag pin — syncs both ways with lat/lng &amp; address</span>
-                      <span id="coordReadout" class="coord-readout">28.62290, 77.21670</span>
-                    </div>
-                  </div>
-                  <div class="latlng-row">
-                    <div>
-                      <label class="kv-label" for="inputLat">Latitude</label>
-                      <input type="number" step="0.00001" id="inputLat" class="form-control" placeholder="28.62290" />
-                    </div>
-                    <div>
-                      <label class="kv-label" for="inputLng">Longitude</label>
-                      <input type="number" step="0.00001" id="inputLng" class="form-control" placeholder="77.21670" />
+                      <span>Click map or drag pin to fine-tune the exact spot</span>
+                      <span id="coordReadout" class="coord-readout">Auto-detected from address</span>
                     </div>
                   </div>
                 </div>
@@ -151,20 +217,20 @@
                 <div class="form-group">
                   <label class="form-label" for="evidenceImage">
                     <span>Evidence Photo</span>
-                    <span class="optional-tag">Optional • JPEG/PNG/WebP • Max 2 MB • EXIF stripped</span>
+                    <span class="optional-tag">Optional • JPEG/PNG/WebP • Max 2 MB • privacy-safe</span>
                   </label>
                   <input type="file" id="evidenceImage" name="evidence" accept="image/png,image/jpeg,image/webp" class="sr-only" />
                   <div id="uploadZone" class="upload-zone" role="button" tabindex="0" aria-label="Upload optional evidence photo">
                     <div class="upload-zone-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg></div>
                     <div style="font-weight:600;font-size:0.9rem;">Click to browse or drag &amp; drop an image</div>
-                    <div style="font-size:0.79rem;color:var(--text-muted);margin-top:0.2rem;">Auto-compressed under 2 MB with hidden EXIF camera/GPS metadata stripped.</div>
+                    <div style="font-size:0.79rem;color:var(--text-muted);margin-top:0.2rem;">Auto-compressed under 2 MB with hidden camera location metadata removed.</div>
                   </div>
                   <div id="imageError" class="form-error" role="alert"></div>
                   <div id="uploadPreview" class="upload-preview">
                     <img id="uploadPreviewImg" src="" alt="Compressed evidence preview" />
                     <div class="upload-preview-info">
                       <div id="uploadPreviewName" class="upload-preview-name">evidence.jpg</div>
-                      <div id="uploadPreviewSize" style="color:var(--text-muted);font-size:0.78rem;">EXIF stripped</div>
+                      <div id="uploadPreviewSize" style="color:var(--text-muted);font-size:0.78rem;">privacy-safe</div>
                     </div>
                     <button type="button" id="removeImageBtn" class="btn btn-danger-outline btn-sm">Remove</button>
                   </div>
@@ -207,7 +273,7 @@
               <div class="card-header"><h3 style="font-size:1rem;">Privacy &amp; Safety</h3></div>
               <div class="card-body">
                 <ul class="sidebar-tip-list">
-                  <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg><span>Phone numbers, emails, Aadhaar/PAN, and tokens are masked before Gemini triage.</span></li>
+                  <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg><span>Phone numbers, emails, Aadhaar/PAN, and tokens are masked before smart assistance triage.</span></li>
                   <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg><span>Photos are re-encoded client-side to strip EXIF metadata and verified server-side by magic bytes.</span></li>
                   <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m9 12 2 2 4-4"/><circle cx="12" cy="12" r="10"/></svg><span><a href="profile.html">Sign in</a> first to link complaints to your private Citizen Profile.</span></li>
                 </ul>
@@ -216,8 +282,8 @@
             <div class="card">
               <div class="card-body">
                 <h3 style="font-size:0.98rem;margin-bottom:0.4rem;">Unsure which category fits?</h3>
-                <p style="font-size:0.86rem;color:var(--text-secondary);margin-bottom:1rem;">Describe or speak the issue to the live AI Civic Assistant for RAG policy guidance and 1-click auto-fill.</p>
-                <a href="assistant.html" class="btn btn-secondary btn-sm" style="width:100%;">Ask AI Civic Assistant</a>
+                <p style="font-size:0.86rem;color:var(--text-secondary);margin-bottom:1rem;">Describe or speak the issue to the live PulseAI for civic guidelines policy guidance and 1-click auto-fill.</p>
+                <a href="assistant.html" class="btn btn-secondary btn-sm" style="width:100%;">Ask PulseAI</a>
               </div>
             </div>
           </aside>
@@ -236,13 +302,13 @@
       <div class="modal-body">
         <div id="confirmEmergencyBar" class="emergency-bar" style="display:none;"><strong>Call 112 immediately</strong> if there is active danger.</div>
         <div id="confirmGovtIdWarn" class="govt-id-warning" style="display:none;">A government ID pattern was detected and masked before AI analysis.</div>
-        <p style="font-size:0.91rem;color:var(--text-secondary);margin-bottom:1rem;">Your grievance has been saved to SQLite and processed by our 4-agent pipeline.</p>
+        <p style="font-size:0.91rem;color:var(--text-secondary);margin-bottom:1rem;">Your grievance has been saved to the portal and processed by our automated pipeline.</p>
         <div class="detail-kv-grid" style="margin-top:0;">
           <div class="kv-item"><div class="kv-label">Tracking ID</div><div id="confirmComplaintId" class="kv-value" style="font-family:var(--font-mono);color:var(--accent-text);">—</div></div>
           <div class="kv-item"><div class="kv-label">Category</div><div id="confirmCategory" class="kv-value">—</div></div>
           <div class="kv-item"><div class="kv-label">Auto-Priority &amp; SLA</div><div id="confirmPrioritySla" class="kv-value">—</div></div>
           <div class="kv-item"><div class="kv-label">Department</div><div id="confirmDepartment" class="kv-value">—</div></div>
-          <div class="kv-item" style="grid-column:1 / -1;"><div class="kv-label">Location &amp; Coordinates</div><div id="confirmLocation" class="kv-value">—</div></div>
+          <div class="kv-item" style="grid-column:1 / -1;"><div class="kv-label">Location</div><div id="confirmLocation" class="kv-value">—</div></div>
         </div>
       </div>
       <div class="modal-footer" style="justify-content:space-between;">
@@ -258,17 +324,22 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-grid">
-        <div class="footer-brand"><a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a><p>Powered by FastAPI + SQLite (12 seeded demo records; Render Free Tier restarts revert local SQLite changes to seed state) and a live Gemini 4-agent triage pipeline with HITL approval.</p></div>
-        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="assistant.html">AI Civic Assistant</a></li></ul></div>
-        <div class="footer-col"><h4>Account</h4><ul class="footer-links"><li><a href="profile.html">Sign Up / Login</a></li><li><a href="profile.html">My Complaints</a></li></ul></div>
-        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Official Login</a></li></ul></div>
+        <div class="footer-brand">
+          <a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
+          <p>CivicPulse connects citizens with municipal departments for faster, transparent civic issue resolution.</p>
+        </div>
+        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="how-it-works.html">How It Works</a></li><li><a href="helplines.html">Helplines</a></li><li><a href="assistant.html">PulseAI</a></li></ul></div>
+        <div class="footer-col"><h4>Services</h4><ul class="footer-links"><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="profile.html">My Profile</a></li></ul></div>
+        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Admin Login</a></li></ul></div>
       </div>
-      <div class="footer-bottom"><span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span><span>Not an emergency service — call <strong>112</strong> for emergencies.</span></div>
-      <div class="naming-legend"><span><strong>CivicPulse</strong> = Platform name</span><span><strong>SCG-YYYY-NNNN</strong> = Ticket ID format</span><span><strong>agentic-ai</strong> = 4-agent pipeline deployment</span></div>
+      <div class="footer-bottom">
+        <span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span>
+        <span>Not an emergency service — call <strong>112</strong> for immediate emergencies.</span>
+      </div>
     </div>
   </footer>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="js/main.js"></script>
   <script src="js/interactions.js"></script>
   <script src="js/complaints.js"></script>

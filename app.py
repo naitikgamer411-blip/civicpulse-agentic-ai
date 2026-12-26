@@ -14,9 +14,14 @@ Includes:
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import hashlib
+import math
 import os
 import re
+import secrets
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -24,11 +29,11 @@ from typing import List, Optional
 
 import httpx
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Body, Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 
 load_dotenv()
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -46,11 +51,15 @@ from security.guardrails import (
     validate_image_magic_bytes,
 )
 from tools.db_tools import (
+    AVATARS_DIR,
     UPLOADS_DIR,
+    approve_complaint_for_map,
     authenticate_citizen,
+    change_citizen_password,
     create_citizen_user,
     create_complaint,
     create_session,
+    delete_citizen_avatar,
     delete_session,
     delete_user_account,
     export_admin_backup,
@@ -58,7 +67,9 @@ from tools.db_tools import (
     find_duplicate_complaints,
     get_all_complaints_internal,
     get_analytics_data,
+    get_approved_map_complaints,
     get_audit_logs,
+    get_citizen_stats,
     get_complaint_internal,
     get_complaints_by_user,
     get_dashboard_stats,
@@ -66,10 +77,14 @@ from tools.db_tools import (
     get_user_by_id,
     init_db,
     log_audit_event,
+    reset_citizen_password_by_email,
+    reset_map_data,
     reset_seed_data,
     serialize_admin_complaint,
     serialize_public_complaint,
+    set_citizen_avatar,
     submit_rating,
+    update_citizen_profile,
     update_complaint,
     upvote_complaint,
     validate_session,
@@ -96,6 +111,7 @@ _EMAIL_BASIC_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 async def lifespan(_app: FastAPI):
     init_db()
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    AVATARS_DIR.mkdir(parents=True, exist_ok=True)
     retriever = get_policy_retriever()
     llm = get_llm_client()
     # Non-secret startup diagnostics for Render Logs (never prints keys, emails, or passwords)
@@ -232,16 +248,155 @@ def _decode_data_url_image(data_url: Optional[str]) -> Optional[bytes]:
 # ---------------------------------------------------------------------------
 # Request Models
 # ---------------------------------------------------------------------------
+_PINCODE_RE = re.compile(r"^\d{6}$")
+
+
 class ComplaintCreateRequest(BaseModel):
     category: str = Field(..., min_length=1, max_length=60)
     description: str = Field(..., min_length=1, max_length=MAX_DESCRIPTION_CHARS)
     location: str = Field(..., min_length=3, max_length=300)
+    street_area: Optional[str] = Field(default="", max_length=250)
     landmark: Optional[str] = Field(default="", max_length=200)
+    pincode: Optional[str] = Field(default="", max_length=10)
     coords: Optional[List[float]] = None
+    latitude: Optional[float] = None
+    longitude: Optional[float] = None
     contactPrivate: Optional[str] = Field(default="", max_length=120)
     consentAccepted: bool = True
     evidenceDataUrl: Optional[str] = None
     photoId: Optional[str] = None
+
+
+class ApproveMapRequest(BaseModel):
+    status: Optional[str] = None
+
+
+def _is_valid_lat_lng(lat: Optional[float], lng: Optional[float]) -> bool:
+    if lat is None or lng is None:
+        return False
+    try:
+        lat_f = float(lat)
+        lng_f = float(lng)
+    except (TypeError, ValueError):
+        return False
+    return math.isfinite(lat_f) and math.isfinite(lng_f) and (-90.0 <= lat_f <= 90.0) and (-180.0 <= lng_f <= 180.0)
+
+
+def _postcode_matches(raw_postcode: object, expected_pincode: str) -> bool:
+    if not expected_pincode:
+        return True
+    digits = "".join(ch for ch in str(raw_postcode or "") if ch.isdigit())
+    return digits.startswith(expected_pincode)
+
+
+def geocode_india_location(location_text: str, pincode: str = "") -> Optional[tuple[float, float]]:
+    """
+    Exact India-wide geocoding using:
+      1. OpenStreetMap Nominatim (countrycodes=in, User-Agent: CivicPulseApp/1.0, 4s timeout)
+      2. Photon (Komoot) fallback when Nominatim returns empty or mismatches the given pincode
+      3. Structured postalcode lookup (`pincode, India`) so a same-named locality in another
+         district/state never overrides the user's 6-digit Indian pincode.
+    Returns (latitude, longitude) or None.
+    """
+    q = (location_text or "").strip()
+    pin = "".join(ch for ch in str(pincode or "") if ch.isdigit())
+    pin = pin if len(pin) == 6 else ""
+    if len(q) < 2 and not pin:
+        return None
+    headers = {"User-Agent": "CivicPulseApp/1.0"}
+    nom_limit = 5 if pin else 1
+
+    # 1. Primary: OpenStreetMap Nominatim (India)
+    unverified_fallback: Optional[tuple[float, float]] = None
+    if q:
+        try:
+            with httpx.Client(timeout=4.0, headers=headers) as client:
+                res = client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "format": "json",
+                        "limit": nom_limit,
+                        "countrycodes": "in",
+                        "addressdetails": 1,
+                        "q": q,
+                    },
+                )
+                if res.status_code == 200:
+                    items = res.json()
+                    if isinstance(items, list) and items:
+                        for item in items:
+                            lat_f = float(item["lat"])
+                            lng_f = float(item["lon"])
+                            if not _is_valid_lat_lng(lat_f, lng_f):
+                                continue
+                            coord = (round(lat_f, 6), round(lng_f, 6))
+                            if not pin:
+                                return coord
+                            item_post = (item.get("address") or {}).get("postcode")
+                            if _postcode_matches(item_post, pin):
+                                return coord
+                            if unverified_fallback is None:
+                                unverified_fallback = coord
+        except Exception:
+            pass
+
+    # 2. Fallback: Photon (Komoot) — check exact pincode match when pincode is provided
+    if q:
+        try:
+            with httpx.Client(timeout=4.0, headers=headers) as client:
+                res = client.get(
+                    "https://photon.komoot.io/api/",
+                    params={"q": q, "limit": nom_limit},
+                )
+                if res.status_code == 200:
+                    data = res.json()
+                    features = data.get("features") if isinstance(data, dict) else None
+                    if isinstance(features, list) and features:
+                        for feat in features:
+                            geom = feat.get("geometry") or {}
+                            coords = geom.get("coordinates") or []
+                            if not (isinstance(coords, list) and len(coords) >= 2):
+                                continue
+                            lng_f = float(coords[0])
+                            lat_f = float(coords[1])
+                            if not _is_valid_lat_lng(lat_f, lng_f):
+                                continue
+                            coord = (round(lat_f, 6), round(lng_f, 6))
+                            if not pin:
+                                return coord
+                            feat_post = (feat.get("properties") or {}).get("postcode")
+                            if _postcode_matches(feat_post, pin):
+                                return coord
+                            if unverified_fallback is None:
+                                unverified_fallback = coord
+        except Exception:
+            pass
+
+    # 3. Structured pincode fallback (keeps pin strictly inside the user's pincode area)
+    if pin:
+        try:
+            with httpx.Client(timeout=4.0, headers=headers) as client:
+                res = client.get(
+                    "https://nominatim.openstreetmap.org/search",
+                    params={
+                        "format": "json",
+                        "limit": 1,
+                        "countrycodes": "in",
+                        "postalcode": pin,
+                        "addressdetails": 1,
+                    },
+                )
+                if res.status_code == 200:
+                    items = res.json()
+                    if isinstance(items, list) and items:
+                        lat_f = float(items[0]["lat"])
+                        lng_f = float(items[0]["lon"])
+                        if _is_valid_lat_lng(lat_f, lng_f):
+                            return round(lat_f, 6), round(lng_f, 6)
+        except Exception:
+            pass
+
+    return unverified_fallback
 
 
 class ComplaintUpdateRequest(BaseModel):
@@ -266,6 +421,7 @@ class ChatTurn(BaseModel):
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, max_length=MAX_CHAT_CHARS)
     history: Optional[List[ChatTurn]] = None
+    user_name: Optional[str] = Field(default=None, max_length=80)
 
 
 class LoginRequest(BaseModel):
@@ -276,13 +432,88 @@ class LoginRequest(BaseModel):
 class SignupRequest(BaseModel):
     fullName: str = Field(..., min_length=2, max_length=120)
     email: str = Field(..., min_length=5, max_length=160)
-    password: str = Field(..., min_length=6, max_length=200)
+    password: str = Field(..., min_length=8, max_length=200)
     phoneOptional: Optional[str] = Field(default="", max_length=30)
     wardArea: Optional[str] = Field(default="", max_length=120)
 
 
+class OtpSendRequest(BaseModel):
+    target: str = Field(..., min_length=5, max_length=160)
+    purpose: str = Field(default="phone_verify", pattern="^(phone_verify|password_reset)$")
+
+
+class OtpVerifyRequest(BaseModel):
+    target: str = Field(..., min_length=5, max_length=160)
+    purpose: str = Field(default="phone_verify", pattern="^(phone_verify|password_reset)$")
+    otp: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class PasswordResetRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=160)
+    resetToken: str = Field(..., min_length=16, max_length=120)
+    newPassword: str = Field(..., min_length=8, max_length=200)
+
+
+# Strict Indian mobile validation (normalizes optional +91/spaces/dashes)
+_INDIAN_PHONE_RE = re.compile(r"^[6-9]\d{9}$")
+_FAKE_PHONES = {"1234567890", "0123456789"}
+
+
+def _normalize_indian_phone(raw: str) -> str:
+    """Validate optional Indian mobile number. Returns normalized 10 digits or raises HTTP 400."""
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return ""
+    digits = re.sub(r"[\s\-()+]", "", cleaned)
+    if not digits.isdigit():
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number starting with 6–9.")
+    if digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if not _INDIAN_PHONE_RE.match(digits) or len(set(digits)) == 1 or digits in _FAKE_PHONES:
+        raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number starting with 6–9.")
+    return digits
+
+
+# Hashed 6-digit OTP verification store (in-memory, process-wide, 5-min TTL, max 5 attempts)
+_otp_store: dict[str, dict] = {}
+_reset_tokens: dict[str, tuple[str, float]] = {}
+_OTP_TTL_SEC = 300.0
+_OTP_MAX_ATTEMPTS = 5
+
+
 class ConfirmActionRequest(BaseModel):
     confirm: str = Field(..., min_length=1, max_length=32)
+
+
+class ProfileUpdateRequest(BaseModel):
+    fullName: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    displayName: Optional[str] = Field(default=None, max_length=80)
+    username: Optional[str] = Field(default=None, max_length=40)
+    phoneOptional: Optional[str] = Field(default=None, max_length=30)
+    wardArea: Optional[str] = Field(default=None, max_length=120)
+    defaultAddress: Optional[str] = Field(default=None, max_length=220)
+    bio: Optional[str] = Field(default=None, max_length=160)
+    preferredLanguage: Optional[str] = Field(default=None, max_length=30)
+    notifyEmail: Optional[bool] = None
+    notifyResolution: Optional[bool] = None
+    coverTheme: Optional[str] = Field(default=None, max_length=30)
+    avatarStyle: Optional[dict] = None
+
+
+class ChangePasswordRequest(BaseModel):
+    currentPassword: str = Field(..., min_length=1, max_length=200)
+    newPassword: str = Field(..., min_length=8, max_length=200)
+
+
+_VALID_COVER_THEMES = {"ocean", "midnight", "emerald", "sunset", "indigo", "slate", "teal", "amber"}
+_VALID_LANGUAGES = {"English", "Hindi", "Hinglish"}
+_VALID_AVATAR_MODES = {"photo", "preset", "initials"}
+_VALID_GRADIENTS = {"ocean", "emerald", "sunset", "indigo", "rose", "teal", "slate", "amber"}
+_VALID_PRESETS = {f"citizen-{i}" for i in range(1, 11)}
+_USERNAME_RE = re.compile(r"^[A-Za-z0-9_.\-]{0,30}$")
+_HEX_COLOR_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
 # ---------------------------------------------------------------------------
@@ -334,7 +565,8 @@ def api_list_complaints(
     department: Optional[str] = None,
     search: Optional[str] = None,
 ):
-    items = get_all_complaints_internal()
+    # Approval-gated public map feed: strictly map_approved = 1 and valid coordinates
+    items = get_approved_map_complaints()
     if category and category != "ALL":
         items = [c for c in items if c["category"] == category]
     if priority and priority != "ALL":
@@ -418,6 +650,10 @@ def api_create_complaint(
     if payload.category not in VALID_CATEGORIES:
         raise HTTPException(status_code=400, detail="Invalid complaint category.")
 
+    clean_pincode = (payload.pincode or "").strip()
+    if clean_pincode and not _PINCODE_RE.match(clean_pincode):
+        raise HTTPException(status_code=400, detail="Please enter a valid 6-digit Indian pincode.")
+
     citizen = _optional_citizen(authorization)
     photo_path = None
     image_bytes = None
@@ -440,12 +676,57 @@ def api_create_complaint(
             photo_path, image_mime, _ext = _save_validated_image(raw, "/api/complaints")
             image_bytes = raw
 
+    clean_street_area = (payload.street_area or "").strip()[:250]
+
+    # Resolve exact coordinates: explicit lat/lng -> explicit coords -> server-side India geocoding
+    resolved_lat: Optional[float] = None
+    resolved_lng: Optional[float] = None
+    resolved_coords: Optional[List[float]] = None
+
+    if _is_valid_lat_lng(payload.latitude, payload.longitude):
+        resolved_lat = round(float(payload.latitude), 6)
+        resolved_lng = round(float(payload.longitude), 6)
+        resolved_coords = [resolved_lng, resolved_lat]
+    elif payload.coords and len(payload.coords) == 2 and _is_valid_lat_lng(payload.coords[1], payload.coords[0]):
+        resolved_lng = round(float(payload.coords[0]), 6)
+        resolved_lat = round(float(payload.coords[1]), 6)
+        resolved_coords = [resolved_lng, resolved_lat]
+    else:
+        full_loc = ", ".join(p for p in [clean_street_area, payload.location.strip()] if p)
+        queries: List[str] = []
+        if clean_pincode:
+            if clean_street_area:
+                queries.append(f"{full_loc}, {clean_pincode}, India")
+            queries.append(f"{payload.location.strip()}, {clean_pincode}, India")
+            if payload.landmark:
+                queries.append(f"{payload.landmark.strip()}, {full_loc}, {clean_pincode}, India")
+        if clean_street_area:
+            queries.append(f"{full_loc}, India")
+        queries.append(f"{payload.location.strip()}, India")
+        if payload.landmark:
+            queries.append(f"{payload.landmark.strip()}, {payload.location.strip()}, India")
+        if clean_pincode:
+            queries.append(f"{clean_pincode}, India")
+
+        geo = None
+        for q_candidate in queries:
+            geo = geocode_india_location(q_candidate, pincode=clean_pincode)
+            if geo:
+                break
+        if geo:
+            resolved_lat, resolved_lng = geo
+            resolved_coords = [resolved_lng, resolved_lat]
+
     record = run_grievance_pipeline(
         category=payload.category,
         description=payload.description,
         location=payload.location,
+        street_area=clean_street_area,
         landmark=payload.landmark or "",
-        coords=payload.coords,
+        pincode=clean_pincode,
+        coords=resolved_coords,
+        latitude=resolved_lat,
+        longitude=resolved_lng,
         photo_path=photo_path,
         image_bytes=image_bytes,
         image_mime=image_mime,
@@ -458,6 +739,7 @@ def api_create_complaint(
     out["emergencyBanner"] = record.get("emergencyBanner")
     out["govtIdWarning"] = record.get("govtIdWarning")
     out["redactedTypes"] = record.get("redactedTypes", [])
+    out["geocoded"] = bool(resolved_lat is not None and resolved_lng is not None)
     return out
 
 
@@ -483,10 +765,21 @@ def api_rate_complaint(request: Request, complaint_id: str, payload: RatingReque
 # AI Civic Assistant & Geocoding Proxies
 # ---------------------------------------------------------------------------
 @app.post("/api/assistant/chat")
-def api_assistant_chat(request: Request, payload: ChatRequest):
+def api_assistant_chat(
+    request: Request,
+    payload: ChatRequest,
+    authorization: Optional[str] = Header(default=None),
+):
     _enforce_rate_limit(request, "assistant_chat", limit=20, window=60)
     history_dicts = [t.model_dump() for t in (payload.history or [])]
-    return run_assistant_chat(payload.message, history=history_dicts)
+    effective_name = (payload.user_name or "").strip() or None
+    if not effective_name:
+        citizen = _optional_citizen(authorization)
+        if citizen and citizen.get("userId"):
+            user_rec = get_user_by_id(citizen["userId"])
+            if user_rec:
+                effective_name = (user_rec.get("displayName") or user_rec.get("fullName") or "").strip() or None
+    return run_assistant_chat(payload.message, history=history_dicts, user_name=effective_name)
 
 
 @app.get("/api/rag/policy")
@@ -495,44 +788,263 @@ def api_search_policy(q: str = Query("SLA priority tiers", min_length=1), top_k:
     return {"query": q, "results": retriever.retrieve(q, top_k=top_k)}
 
 
+# ---------------------------------------------------------------------------
+# Nominatim Geocoding Proxy Helpers (Explicit Search Only — NO Autocomplete)
+# NOTE: _nominatim_lock & TTL caches are PROCESS-WIDE (single worker), NOT
+# distributed across multiple Uvicorn workers or Render horizontal instances.
+# For multi-worker deployments or true autocomplete, use a dedicated provider
+# (e.g., Geoapify) or shared Redis throttling.
+# ---------------------------------------------------------------------------
+_nominatim_lock = asyncio.Lock()
+_nominatim_last_call = 0.0
+_geocode_search_cache: dict[str, tuple[float, dict]] = {}
+_geocode_reverse_cache: dict[str, tuple[float, dict]] = {}
+_SEARCH_CACHE_TTL_SEC = 900.0   # 15 min
+_REVERSE_CACHE_TTL_SEC = 3600.0  # 60 min
+_MAX_CACHE_ENTRIES = 256
+
+
+def _cache_get(store: dict[str, tuple[float, dict]], key: str) -> Optional[dict]:
+    entry = store.get(key)
+    if not entry:
+        return None
+    expires_at, value = entry
+    if time.monotonic() > expires_at:
+        store.pop(key, None)
+        return None
+    return value
+
+
+def _cache_set(store: dict[str, tuple[float, dict]], key: str, value: dict, ttl: float) -> None:
+    if len(store) >= _MAX_CACHE_ENTRIES:
+        oldest_key = min(store.keys(), key=lambda k: store[k][0])
+        store.pop(oldest_key, None)
+    store[key] = (time.monotonic() + ttl, value)
+
+
+async def _nominatim_get_json(url: str, params: dict) -> dict | list:
+    """Enforce global process-wide 1 req/sec throttle against public Nominatim."""
+    global _nominatim_last_call
+    async with _nominatim_lock:
+        elapsed = time.monotonic() - _nominatim_last_call
+        if elapsed < 1.05:
+            await asyncio.sleep(1.05 - elapsed)
+        try:
+            async with httpx.AsyncClient(timeout=8.0, headers={"User-Agent": "CivicPulse-Grievance-Platform/2.4"}) as client:
+                res = await client.get(url, params=params)
+        finally:
+            _nominatim_last_call = time.monotonic()
+        if res.status_code != 200:
+            raise HTTPException(status_code=502, detail="Geocoding service temporarily unavailable.")
+        return res.json()
+
+
 @app.get("/api/geocode/search")
-async def api_geocode_search(q: str = Query(..., min_length=3, max_length=200)):
+async def api_geocode_search(
+    request: Request,
+    q: str = Query(..., min_length=3, max_length=200),
+    limit: int = Query(5, ge=1, le=8),
+):
+    """Explicit search submission only (no keystroke autocomplete). Returns up to `limit` matches."""
+    _enforce_rate_limit(request, "geocode_search", limit=20, window=60)
+    norm_q = " ".join(q.strip().lower().split())
+    cache_key = f"{norm_q}|{limit}"
+    cached = _cache_get(_geocode_search_cache, cache_key)
+    if cached is not None:
+        return {**cached, "cached": True}
+
     try:
-        async with httpx.AsyncClient(timeout=6.0, headers={"User-Agent": "CivicPulse-Grievance-Platform/2.4"}) as client:
-            res = await client.get(
-                "https://nominatim.openstreetmap.org/search",
-                params={"q": q, "format": "jsonv2", "limit": 1, "addressdetails": 1},
-            )
-            if res.status_code != 200:
-                raise HTTPException(status_code=502, detail="Geocoding service temporarily unavailable.")
-            items = res.json()
-            if not items:
-                return {"found": False, "message": f"No coordinates matched '{q}'."}
-            top = items[0]
-            return {
-                "found": True,
-                "lat": round(float(top["lat"]), 6),
-                "lng": round(float(top["lon"]), 6),
-                "displayName": top.get("display_name", q),
-            }
+        items = await _nominatim_get_json(
+            "https://nominatim.openstreetmap.org/search",
+            {"q": q.strip(), "format": "jsonv2", "limit": limit, "addressdetails": 1},
+        )
+        if not isinstance(items, list) or not items:
+            payload = {"found": False, "results": [], "message": f"No coordinates matched '{q.strip()}'."}
+            _cache_set(_geocode_search_cache, cache_key, payload, _SEARCH_CACHE_TTL_SEC)
+            return payload
+
+        parsed_results = []
+        for item in items[:limit]:
+            try:
+                lat_val = round(float(item["lat"]), 6)
+                lng_val = round(float(item["lon"]), 6)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if not (-90.0 <= lat_val <= 90.0 and -180.0 <= lng_val <= 180.0):
+                continue
+            parsed_results.append({
+                "lat": lat_val,
+                "lng": lng_val,
+                "displayName": str(item.get("display_name", q.strip())),
+                "type": str(item.get("type", "")),
+            })
+
+        if not parsed_results:
+            return {"found": False, "results": [], "message": f"No valid coordinates matched '{q.strip()}'."}
+
+        top = parsed_results[0]
+        payload = {
+            "found": True,
+            "lat": top["lat"],
+            "lng": top["lng"],
+            "displayName": top["displayName"],
+            "results": parsed_results,
+            "cached": False,
+        }
+        _cache_set(_geocode_search_cache, cache_key, payload, _SEARCH_CACHE_TTL_SEC)
+        return payload
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(status_code=502, detail="Unable to reach geocoding service (rate limit or network).")
 
 
-@app.get("/api/geocode/reverse")
-async def api_geocode_reverse(lat: float = Query(...), lng: float = Query(...)):
+def _dedupe_location_parts(parts: List[str]) -> str:
+    seen = set()
+    cleaned: List[str] = []
+    for p in parts:
+        val = (p or "").strip()
+        if not val:
+            continue
+        key = val.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        cleaned.append(val)
+    return ", ".join(cleaned)
+
+
+@app.get("/api/pincode/{pincode}")
+def api_lookup_pincode(request: Request, pincode: str):
+    """Lookup Indian pincode via India Post API (fallback to Nominatim) and return location + map preview coords."""
+    _enforce_rate_limit(request, "pincode_lookup", limit=30, window=60)
+    pin = (pincode or "").strip()
+    if not _PINCODE_RE.match(pin):
+        return {"found": False, "pincode": pin, "message": "Invalid pincode — please check or enter location manually."}
+
+    headers = {"User-Agent": "CivicPulseApp/1.0"}
+    area = ""
+    district = ""
+    state = ""
+    location_label = ""
+    found = False
+
+    # 1. Primary: India Post API
     try:
-        async with httpx.AsyncClient(timeout=6.0, headers={"User-Agent": "CivicPulse-Grievance-Platform/2.4"}) as client:
-            res = await client.get(
-                "https://nominatim.openstreetmap.org/reverse",
-                params={"lat": lat, "lon": lng, "format": "jsonv2"},
+        with httpx.Client(timeout=4.5, headers=headers) as client:
+            res = client.get(f"https://api.postalpincode.in/pincode/{pin}")
+            if res.status_code == 200:
+                body = res.json()
+                if isinstance(body, list) and body and body[0].get("Status") == "Success":
+                    offices = body[0].get("PostOffice") or []
+                    if offices:
+                        po = offices[0]
+                        area = str(po.get("Name") or "").strip()
+                        district = str(po.get("District") or po.get("Block") or "").strip()
+                        state = str(po.get("State") or "").strip()
+                        location_label = _dedupe_location_parts([area, district, state])
+                        found = bool(location_label)
+    except Exception:
+        pass
+
+    # 2. Nominatim lookup for preview coordinates (and fallback label if India Post returned empty)
+    lat_val: Optional[float] = None
+    lng_val: Optional[float] = None
+    try:
+        with httpx.Client(timeout=4.5, headers=headers) as client:
+            res = client.get(
+                "https://nominatim.openstreetmap.org/search",
+                params={
+                    "format": "json",
+                    "postalcode": pin,
+                    "country": "India",
+                    "limit": 1,
+                    "addressdetails": 1,
+                },
             )
-            if res.status_code != 200:
-                raise HTTPException(status_code=502, detail="Reverse geocoding temporarily unavailable.")
-            data = res.json()
-            return {"found": bool(data.get("display_name")), "address": data.get("display_name", f"{lat:.5f}, {lng:.5f}")}
+            if res.status_code == 200:
+                items = res.json()
+                if isinstance(items, list) and items:
+                    top = items[0]
+                    lat_f = float(top["lat"])
+                    lng_f = float(top["lon"])
+                    if _is_valid_lat_lng(lat_f, lng_f):
+                        lat_val = round(lat_f, 6)
+                        lng_val = round(lng_f, 6)
+                    if not found:
+                        ad = top.get("address") or {}
+                        area = str(ad.get("suburb") or ad.get("neighbourhood") or ad.get("village") or ad.get("town") or "").strip()
+                        district = str(ad.get("city") or ad.get("state_district") or ad.get("county") or "").strip()
+                        state = str(ad.get("state") or "").strip()
+                        location_label = _dedupe_location_parts([area, district, state])
+                        if not location_label and top.get("display_name"):
+                            location_label = ", ".join(s.strip() for s in str(top["display_name"]).split(",")[:3] if s.strip())
+                        found = bool(location_label)
+    except Exception:
+        pass
+
+    # Photon fallback for preview coords if Nominatim had none
+    if found and (lat_val is None or lng_val is None) and location_label:
+        geo = geocode_india_location(f"{location_label}, {pin}, India", pincode=pin)
+        if geo:
+            lat_val, lng_val = geo
+
+    if not found:
+        return {"found": False, "pincode": pin, "message": "Invalid pincode — please check or enter location manually."}
+
+    return {
+        "found": True,
+        "pincode": pin,
+        "area": area,
+        "district": district,
+        "state": state,
+        "location": location_label,
+        "lat": lat_val,
+        "lng": lng_val,
+    }
+
+
+@app.get("/api/geocode/reverse")
+async def api_geocode_reverse(
+    request: Request,
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lng: float = Query(..., ge=-180.0, le=180.0),
+):
+    _enforce_rate_limit(request, "geocode_reverse", limit=20, window=60)
+    cache_key = f"{round(lat, 4)},{round(lng, 4)}"
+    cached = _cache_get(_geocode_reverse_cache, cache_key)
+    if cached is not None:
+        return {**cached, "cached": True}
+    try:
+        data = await _nominatim_get_json(
+            "https://nominatim.openstreetmap.org/reverse",
+            {"lat": lat, "lon": lng, "format": "jsonv2", "addressdetails": 1},
+        )
+        addr = data.get("display_name", "") if isinstance(data, dict) else ""
+        ad = (data.get("address") or {}) if isinstance(data, dict) else {}
+        raw_post = ad.get("postcode") or ""
+        post_digits = "".join(ch for ch in str(raw_post) if ch.isdigit())[:6]
+        postcode = post_digits if len(post_digits) == 6 else ""
+        street_part = _dedupe_location_parts([
+            str(ad.get("house_number") or ""),
+            str(ad.get("road") or ad.get("pedestrian") or ad.get("residential") or ""),
+            str(ad.get("neighbourhood") or ad.get("quarter") or ""),
+        ])
+        loc_part = _dedupe_location_parts([
+            str(ad.get("suburb") or ad.get("city_district") or ad.get("village") or ad.get("town") or ""),
+            str(ad.get("city") or ad.get("state_district") or ad.get("county") or ""),
+            str(ad.get("state") or ""),
+        ])
+        payload = {
+            "found": bool(addr),
+            "address": addr or "",
+            "location": loc_part or addr,
+            "streetArea": street_part,
+            "postcode": postcode,
+            "cached": False,
+        }
+        _cache_set(_geocode_reverse_cache, cache_key, payload, _REVERSE_CACHE_TTL_SEC)
+        return payload
     except HTTPException:
         raise
     except Exception:
@@ -547,17 +1059,113 @@ def api_citizen_signup(request: Request, payload: SignupRequest):
     _enforce_rate_limit(request, "auth_signup", limit=5, window=60)
     if not _EMAIL_BASIC_RE.match(payload.email.strip()):
         raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+    clean_phone = _normalize_indian_phone(payload.phoneOptional or "")
     user = create_citizen_user(
         full_name=payload.fullName,
         email=payload.email,
         password=payload.password,
-        phone_optional=payload.phoneOptional or "",
+        phone_optional=clean_phone,
         ward_area=payload.wardArea or "",
     )
     if not user:
         raise HTTPException(status_code=409, detail="An account with this email already exists.")
     session = create_session(user["email"], "citizen", user_id=user["id"])
     return {"token": session["token"], "expiresAt": session["expiresAt"], "user": user}
+
+
+@app.post("/api/auth/send-otp")
+def api_send_otp(request: Request, payload: OtpSendRequest):
+    _enforce_rate_limit(request, "auth_send_otp", limit=5, window=60)
+    if payload.purpose == "phone_verify":
+        target = _normalize_indian_phone(payload.target)
+        if not target:
+            raise HTTPException(status_code=400, detail="Enter a valid 10-digit Indian mobile number starting with 6–9.")
+        channel = "sms"
+    else:
+        target = payload.target.strip().lower()
+        if not _EMAIL_BASIC_RE.match(target):
+            raise HTTPException(status_code=400, detail="Please enter a valid email address.")
+        channel = "email"
+
+    code = f"{secrets.randbelow(900000) + 100000:06d}"
+    salt = secrets.token_hex(8)
+    digest = hashlib.sha256(f"{salt}:{code}".encode("utf-8")).hexdigest()
+    key = f"{payload.purpose}:{target}"
+    _otp_store[key] = {
+        "salt": salt,
+        "hash": digest,
+        "expiresAt": time.monotonic() + _OTP_TTL_SEC,
+        "attempts": 0,
+    }
+
+    # No paid SMS gateway active by default — clearly label Demo Verification Mode
+    sms_configured = bool(os.getenv("SMS_API_KEY", "").strip())
+    email_configured = (os.getenv("EMAIL_PROVIDER") or "none").strip().lower() in ("resend", "brevo") and bool(os.getenv("EMAIL_API_KEY", "").strip())
+    is_live_channel = (channel == "sms" and sms_configured) or (channel == "email" and email_configured)
+    resp = {
+        "sent": True,
+        "purpose": payload.purpose,
+        "expiresInSeconds": int(_OTP_TTL_SEC),
+        "demoMode": not is_live_channel,
+        "message": (
+            f"6-digit verification code prepared for {channel.upper()}."
+            if is_live_channel
+            else "Demo Verification Mode (no SMS/email gateway active) — use the code shown on screen."
+        ),
+    }
+    if not is_live_channel:
+        resp["demoOtp"] = code
+    return resp
+
+
+@app.post("/api/auth/verify-otp")
+def api_verify_otp(request: Request, payload: OtpVerifyRequest):
+    _enforce_rate_limit(request, "auth_verify_otp", limit=10, window=60)
+    if payload.purpose == "phone_verify":
+        target = _normalize_indian_phone(payload.target)
+    else:
+        target = payload.target.strip().lower()
+    key = f"{payload.purpose}:{target}"
+    entry = _otp_store.get(key)
+    if not entry:
+        raise HTTPException(status_code=400, detail="No active OTP found. Please request a new code.")
+    if time.monotonic() > entry["expiresAt"]:
+        _otp_store.pop(key, None)
+        raise HTTPException(status_code=400, detail="OTP expired. Please request a new 6-digit code.")
+    if entry["attempts"] >= _OTP_MAX_ATTEMPTS:
+        _otp_store.pop(key, None)
+        raise HTTPException(status_code=429, detail="Too many wrong OTP attempts. Please request a new code.")
+
+    check_hash = hashlib.sha256(f"{entry['salt']}:{payload.otp}".encode("utf-8")).hexdigest()
+    if not constant_time_equals(check_hash, entry["hash"]):
+        entry["attempts"] += 1
+        left = max(0, _OTP_MAX_ATTEMPTS - entry["attempts"])
+        raise HTTPException(status_code=400, detail=f"Incorrect OTP code. {left} attempt(s) remaining.")
+
+    _otp_store.pop(key, None)
+    out = {"verified": True, "purpose": payload.purpose}
+    if payload.purpose == "password_reset":
+        reset_tok = secrets.token_urlsafe(24)
+        _reset_tokens[reset_tok] = (target, time.monotonic() + 600.0)
+        out["resetToken"] = reset_tok
+    return out
+
+
+@app.post("/api/auth/reset-password")
+def api_reset_password(request: Request, payload: PasswordResetRequest):
+    _enforce_rate_limit(request, "auth_reset_password", limit=5, window=60)
+    info = _reset_tokens.get(payload.resetToken)
+    if not info:
+        raise HTTPException(status_code=400, detail="Invalid or expired password reset token.")
+    email, exp = info
+    if time.monotonic() > exp or email != payload.email.strip().lower():
+        _reset_tokens.pop(payload.resetToken, None)
+        raise HTTPException(status_code=400, detail="Reset token expired or does not match this email.")
+    _reset_tokens.pop(payload.resetToken, None)
+    ok = reset_citizen_password_by_email(email, payload.newPassword)
+    if not ok:
+        raise HTTPException(status_code=404, detail="No account found with this email.")
+    return {"status": "reset", "message": "Password reset successfully. Please sign in."}
 
 
 @app.post("/api/auth/login")
@@ -581,7 +1189,124 @@ def api_citizen_me(session: dict = Depends(_require_citizen)):
     user = get_user_by_id(session["userId"])
     if not user:
         raise HTTPException(status_code=404, detail="Account not found.")
-    return {"user": user, "complaints": get_complaints_by_user(user["id"])}
+    return {
+        "user": user,
+        "stats": get_citizen_stats(user["id"]),
+        "complaints": get_complaints_by_user(user["id"]),
+    }
+
+
+@app.patch("/api/auth/profile")
+def api_citizen_update_profile(payload: ProfileUpdateRequest, session: dict = Depends(_require_citizen)):
+    updates = {}
+    if payload.fullName is not None:
+        updates["fullName"] = payload.fullName.strip()[:120]
+    if payload.displayName is not None:
+        updates["displayName"] = payload.displayName.strip()[:80]
+    if payload.username is not None:
+        uname = payload.username.strip().lstrip("@")
+        if not _USERNAME_RE.match(uname):
+            raise HTTPException(status_code=400, detail="Username may only contain letters, numbers, dots, hyphens, and underscores (max 30 chars).")
+        updates["username"] = uname
+    if payload.phoneOptional is not None:
+        updates["phoneOptional"] = _normalize_indian_phone(payload.phoneOptional)
+    if payload.wardArea is not None:
+        updates["wardArea"] = payload.wardArea.strip()[:120]
+    if payload.defaultAddress is not None:
+        updates["defaultAddress"] = payload.defaultAddress.strip()[:220]
+    if payload.bio is not None:
+        updates["bio"] = payload.bio.strip()[:160]
+    if payload.preferredLanguage is not None:
+        updates["preferredLanguage"] = payload.preferredLanguage if payload.preferredLanguage in _VALID_LANGUAGES else "English"
+    if payload.notifyEmail is not None:
+        updates["notifyEmail"] = bool(payload.notifyEmail)
+    if payload.notifyResolution is not None:
+        updates["notifyResolution"] = bool(payload.notifyResolution)
+    if payload.coverTheme is not None:
+        if payload.coverTheme not in _VALID_COVER_THEMES:
+            raise HTTPException(status_code=400, detail="Invalid cover theme.")
+        updates["coverTheme"] = payload.coverTheme
+    if payload.avatarStyle is not None and isinstance(payload.avatarStyle, dict):
+        raw_s = payload.avatarStyle
+        clean_s = {}
+        if raw_s.get("mode") in _VALID_AVATAR_MODES:
+            clean_s["mode"] = raw_s["mode"]
+        if raw_s.get("preset_id") in _VALID_PRESETS:
+            clean_s["preset_id"] = raw_s["preset_id"]
+        if raw_s.get("gradient") in _VALID_GRADIENTS:
+            clean_s["gradient"] = raw_s["gradient"]
+        if isinstance(raw_s.get("ring_color"), str) and _HEX_COLOR_RE.match(raw_s["ring_color"]):
+            clean_s["ring_color"] = raw_s["ring_color"]
+        if isinstance(raw_s.get("initials"), str):
+            clean_s["initials"] = re.sub(r"[^A-Za-z0-9]", "", raw_s["initials"])[:2].upper() or "CP"
+        if raw_s.get("badge_icon") in {"none", "shield", "leaf", "spark", "city", "heart"}:
+            clean_s["badge_icon"] = raw_s["badge_icon"]
+        updates["avatarStyle"] = clean_s
+
+    updated = update_citizen_profile(session["userId"], updates)
+    if not updated:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    return {"user": updated, "stats": get_citizen_stats(updated["id"])}
+
+
+@app.post("/api/auth/change-password")
+def api_citizen_change_password(
+    request: Request,
+    payload: ChangePasswordRequest,
+    session: dict = Depends(_require_citizen),
+):
+    _enforce_rate_limit(request, "change_password", limit=5, window=60)
+    ok, msg = change_citizen_password(session["userId"], payload.currentPassword, payload.newPassword)
+    if not ok:
+        raise HTTPException(status_code=400, detail=msg)
+    return {"status": "updated", "message": msg}
+
+
+@app.post("/api/auth/avatar")
+async def api_citizen_upload_avatar(
+    request: Request,
+    file: UploadFile = File(...),
+    session: dict = Depends(_require_citizen),
+):
+    _enforce_rate_limit(request, "avatar_upload", limit=15, window=60)
+    raw = await file.read(MAX_UPLOAD_BYTES + 1)
+    if len(raw) > MAX_UPLOAD_BYTES:
+        log_audit_event("citizen", "invalid_avatar_size", event_type="guardrail_event", route="/api/auth/avatar", action_taken="rejected_over_2mb")
+        raise HTTPException(status_code=400, detail="Avatar image exceeds the 2 MB maximum size.")
+    ext = validate_image_magic_bytes(raw)
+    if not ext:
+        log_audit_event("citizen", "invalid_avatar_magic_bytes", event_type="guardrail_event", route="/api/auth/avatar", action_taken="rejected_spoofed_file")
+        raise HTTPException(status_code=400, detail="Unsupported or invalid image file. Only genuine JPEG, PNG, and WebP images are accepted.")
+    safe_ext = safe_filename_ext(ext)
+    filename = f"{uuid.uuid4().hex}.{safe_ext}"
+    AVATARS_DIR.mkdir(parents=True, exist_ok=True)
+    dest = (AVATARS_DIR / filename).resolve()
+    if dest.parent != AVATARS_DIR.resolve():
+        raise HTTPException(status_code=400, detail="Invalid upload path.")
+    dest.write_bytes(raw)
+    user = set_citizen_avatar(session["userId"], filename)
+    if not user:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(status_code=404, detail="Account not found.")
+    return {"user": user, "avatarUrl": user["avatarUrl"]}
+
+
+@app.delete("/api/auth/avatar")
+def api_citizen_delete_avatar(session: dict = Depends(_require_citizen)):
+    user = delete_citizen_avatar(session["userId"])
+    if not user:
+        raise HTTPException(status_code=404, detail="Account not found.")
+    return {"user": user}
+
+
+@app.get("/api/avatars/{filename}")
+def api_get_avatar(filename: str):
+    if not _FILENAME_RE.match(filename):
+        raise HTTPException(status_code=404, detail="Avatar not found.")
+    path = (AVATARS_DIR / filename).resolve()
+    if path.parent != AVATARS_DIR.resolve() or not path.exists():
+        raise HTTPException(status_code=404, detail="Avatar not found.")
+    return FileResponse(path, headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=3600"})
 
 
 @app.get("/api/auth/export")
@@ -694,6 +1419,8 @@ def api_update_complaint(
 ):
     if payload.status and payload.status not in VALID_STATUSES:
         raise HTTPException(status_code=400, detail="Invalid workflow status.")
+    if payload.status == "Rejected" and len((payload.resolutionNote or "").strip()) < 5:
+        raise HTTPException(status_code=400, detail="Please provide a rejection reason (at least 5 characters) in Resolution / Action Note.")
     old = get_complaint_internal(complaint_id)
     if not old:
         raise HTTPException(status_code=404, detail=f"Complaint {complaint_id} not found.")
@@ -712,7 +1439,8 @@ def api_update_complaint(
 
     # Audit every change (status, HITL approval, department reassignment, resolution note)
     if payload.status and payload.status != old["status"]:
-        log_audit_event(session["email"], "status_changed", complaint_id, old["status"], payload.status, "admin_action", f"/api/complaints/{complaint_id}", "updated_status")
+        action_name = "complaint_rejected" if payload.status == "Rejected" else "status_changed"
+        log_audit_event(session["email"], action_name, complaint_id, old["status"], payload.status, "admin_action", f"/api/complaints/{complaint_id}", "rejected_with_reason" if payload.status == "Rejected" else "updated_status")
     if payload.hitlRequired is False and old["hitlRequired"]:
         log_audit_event(session["email"], "hitl_approved", complaint_id, "hitl_pending", "hitl_approved", "admin_action", f"/api/complaints/{complaint_id}", "approved_ai_triage")
     if payload.department and payload.department != old["department"]:
@@ -734,12 +1462,52 @@ def api_update_complaint(
     return serialize_admin_complaint(updated)
 
 
+@app.post("/api/admin/complaints/{complaint_id}/approve")
+def api_admin_approve_complaint_map(
+    complaint_id: str,
+    payload: Optional[ApproveMapRequest] = Body(default=None),
+    session: dict = Depends(_require_admin),
+):
+    new_status = payload.status if (payload and payload.status) else None
+    if new_status and new_status not in VALID_STATUSES:
+        raise HTTPException(status_code=400, detail="Invalid workflow status.")
+    updated = approve_complaint_for_map(
+        complaint_id=complaint_id,
+        status=new_status,
+        actor_email=session["email"],
+    )
+    if not updated:
+        raise HTTPException(status_code=404, detail=f"Complaint {complaint_id} not found.")
+    return serialize_admin_complaint(updated)
+
+
+@app.post("/api/admin/reset-map")
+def api_admin_reset_map(session: dict = Depends(_require_admin)):
+    deleted_count, items = reset_map_data(actor_email=session["email"])
+    return {
+        "status": "reset",
+        "deletedCount": deleted_count,
+        "count": len(items),
+        "complaints": [serialize_admin_complaint(c) for c in items],
+    }
+
+
 @app.post("/api/admin/reset")
 def api_reset_data(payload: ConfirmActionRequest, session: dict = Depends(_require_admin)):
     if payload.confirm.strip().upper() != "RESET":
         raise HTTPException(status_code=400, detail="Please type RESET to confirm resetting the dataset.")
     items = reset_seed_data(actor_email=session["email"])
     return {"status": "reset", "count": len(items)}
+
+
+# ---------------------------------------------------------------------------
+# Convenience Redirects to Admin Login (auth is ALWAYS enforced server-side)
+# ---------------------------------------------------------------------------
+@app.get("/admin", include_in_schema=False)
+@app.get("/admin/", include_in_schema=False)
+@app.get("/admin-login", include_in_schema=False)
+def redirect_to_admin_login():
+    return RedirectResponse(url="/admin.html", status_code=302)
 
 
 # ---------------------------------------------------------------------------

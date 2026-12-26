@@ -36,6 +36,7 @@ from tools.sla_tools import (
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 UPLOADS_DIR = DATA_DIR / "uploads"
+AVATARS_DIR = UPLOADS_DIR / "avatars"
 DB_PATH = DATA_DIR / "civicpulse.db"
 
 SESSION_ABSOLUTE_HOURS = 12
@@ -53,6 +54,7 @@ MONTHLY_TREND_BASE = [
 def _get_connection() -> sqlite3.Connection:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+    AVATARS_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
     return conn
@@ -83,6 +85,8 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
             "photoPath": None,
             "emergencyFlag": False,
             "hitlRequired": True,
+            "isDefault": True,
+            "mapApproved": True,
             "hitlReason": "Critical 12h SLA breach requires immediate human supervisor dispatch.",
             "aiAnalysis": {
                 "recommendedCategory": "Drainage",
@@ -556,6 +560,22 @@ def _build_seed_complaints() -> List[Dict[str, Any]]:
     ]
 
 
+DEFAULT_SEED_IDS = (
+    "SCG-2026-1037",
+    "SCG-2026-1038",
+    "SCG-2026-1039",
+    "SCG-2026-1040",
+    "SCG-2026-1041",
+    "SCG-2026-1042",
+    "SCG-2026-1043",
+    "SCG-2026-1044",
+    "SCG-2026-1045",
+    "SCG-2026-1046",
+    "SCG-2026-1047",
+    "SCG-2026-1048",
+)
+
+
 def _ensure_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
     cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in cols:
@@ -598,7 +618,13 @@ def init_db() -> None:
                 user_id TEXT,
                 contact_private TEXT DEFAULT '',
                 photo_path TEXT,
-                emergency_flag INTEGER DEFAULT 0
+                emergency_flag INTEGER DEFAULT 0,
+                latitude REAL,
+                longitude REAL,
+                is_default INTEGER DEFAULT 0,
+                map_approved INTEGER DEFAULT 0,
+                pincode TEXT DEFAULT '',
+                street_area TEXT DEFAULT ''
             )
             """
         )
@@ -608,10 +634,29 @@ def init_db() -> None:
         _ensure_column(conn, "complaints", "photo_path", "TEXT")
         _ensure_column(conn, "complaints", "emergency_flag", "INTEGER DEFAULT 0")
         _ensure_column(conn, "complaints", "resolved_at", "TEXT")
+        _ensure_column(conn, "complaints", "latitude", "REAL")
+        _ensure_column(conn, "complaints", "longitude", "REAL")
+        _ensure_column(conn, "complaints", "is_default", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "complaints", "map_approved", "INTEGER DEFAULT 0")
+        _ensure_column(conn, "complaints", "pincode", "TEXT DEFAULT ''")
+        _ensure_column(conn, "complaints", "street_area", "TEXT DEFAULT ''")
 
         # Backfill resolved_at for existing Resolved rows that lacked it
         conn.execute(
             "UPDATE complaints SET resolved_at = updated_at WHERE status = 'Resolved' AND (resolved_at IS NULL OR resolved_at = '')"
+        )
+        # Backfill latitude/longitude from existing lat/lng columns without losing data
+        conn.execute(
+            "UPDATE complaints SET latitude = lat WHERE latitude IS NULL AND lat IS NOT NULL"
+        )
+        conn.execute(
+            "UPDATE complaints SET longitude = lng WHERE longitude IS NULL AND lng IS NOT NULL"
+        )
+        # Mark original 12 seeded complaints as default and approved for live map
+        placeholders = ",".join("?" for _ in DEFAULT_SEED_IDS)
+        conn.execute(
+            f"UPDATE complaints SET is_default = 1, map_approved = 1 WHERE id IN ({placeholders})",
+            DEFAULT_SEED_IDS,
         )
 
         conn.execute(
@@ -644,6 +689,18 @@ def init_db() -> None:
             )
             """
         )
+        # Non-destructive v2.2 citizen profile & avatar customization columns
+        _ensure_column(conn, "users", "display_name", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "username", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "bio", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "default_address", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "preferred_language", "TEXT DEFAULT 'English'")
+        _ensure_column(conn, "users", "notify_email", "INTEGER DEFAULT 1")
+        _ensure_column(conn, "users", "notify_resolution", "INTEGER DEFAULT 1")
+        _ensure_column(conn, "users", "cover_theme", "TEXT DEFAULT 'ocean'")
+        _ensure_column(conn, "users", "avatar_url", "TEXT DEFAULT ''")
+        _ensure_column(conn, "users", "avatar_style", "TEXT DEFAULT '{}'")
+        _ensure_column(conn, "users", "updated_at", "TEXT DEFAULT ''")
 
         conn.execute(
             """
@@ -679,6 +736,8 @@ def init_db() -> None:
         count = conn.execute("SELECT COUNT(*) FROM complaints").fetchone()[0]
         if count == 0:
             for rec in _build_seed_complaints():
+                rec["is_default"] = 1
+                rec["map_approved"] = 1
                 _insert_complaint_row(conn, rec)
         conn.commit()
 
@@ -686,18 +745,25 @@ def init_db() -> None:
 def _insert_complaint_row(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None:
     rating = rec.get("rating") or {}
     coords = rec.get("coords") or DEFAULT_COORDS
+    raw_lat = rec.get("latitude")
+    raw_lng = rec.get("longitude")
+    lat_val = float(raw_lat) if raw_lat is not None else float(coords[1])
+    lng_val = float(raw_lng) if raw_lng is not None else float(coords[0])
+    is_default_val = 1 if (rec.get("is_default") or rec.get("isDefault") or rec["id"] in DEFAULT_SEED_IDS) else 0
+    map_approved_val = 1 if (rec.get("map_approved") or rec.get("mapApproved") or is_default_val) else 0
     conn.execute(
         """
         INSERT INTO complaints (
             id, title, category, description, location, landmark,
-            lng, lat, department, priority, sla_hours, sla_deadline,
+            lng, lat, latitude, longitude, department, priority, sla_hours, sla_deadline,
             status, upvotes, assigned_officer, resolution_note,
             rating_score, rating_feedback, rating_submitted_at,
             submitted_at, updated_at, evidence_data_url,
             ai_analysis_json, timeline_json, agent_trace_json,
             hitl_required, hitl_reason,
-            user_id, contact_private, photo_path, emergency_flag, resolved_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            user_id, contact_private, photo_path, emergency_flag, resolved_at,
+            is_default, map_approved, pincode, street_area
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             rec["id"],
@@ -706,8 +772,10 @@ def _insert_complaint_row(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None
             rec["description"],
             rec["location"],
             rec.get("landmark", ""),
-            float(coords[0]),
-            float(coords[1]),
+            lng_val,
+            lat_val,
+            lat_val,
+            lng_val,
             rec["department"],
             rec["priority"],
             int(rec.get("slaHours", 48)),
@@ -732,11 +800,16 @@ def _insert_complaint_row(conn: sqlite3.Connection, rec: Dict[str, Any]) -> None
             rec.get("photoPath"),
             1 if rec.get("emergencyFlag") else 0,
             rec.get("resolvedAt") or (rec.get("updatedAt") if rec.get("status") == "Resolved" else None),
+            is_default_val,
+            map_approved_val,
+            str(rec.get("pincode") or "").strip(),
+            str(rec.get("street_area") or "").strip(),
         ),
     )
 
 
 def _row_to_internal(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = set(row.keys())
     rating = None
     if row["rating_score"] is not None:
         rating = {
@@ -746,14 +819,28 @@ def _row_to_internal(row: sqlite3.Row) -> Dict[str, Any]:
         }
     sla_info = evaluate_sla_status(row["status"], row["sla_deadline"])
     photo_name = row["photo_path"]
+    lat_val = row["latitude"] if ("latitude" in keys and row["latitude"] is not None) else row["lat"]
+    lng_val = row["longitude"] if ("longitude" in keys and row["longitude"] is not None) else row["lng"]
+    is_default = int(row["is_default"] or 0) if "is_default" in keys else (1 if row["id"] in DEFAULT_SEED_IDS else 0)
+    map_approved = int(row["map_approved"] or 0) if "map_approved" in keys else is_default
+    pincode_val = str(row["pincode"] or "").strip() if "pincode" in keys else ""
+    street_area_val = str(row["street_area"] or "").strip() if "street_area" in keys else ""
     return {
         "id": row["id"],
         "title": row["title"],
         "category": row["category"],
         "description": row["description"],
         "location": row["location"],
+        "street_area": street_area_val,
         "landmark": row["landmark"] or "",
-        "coords": [row["lng"], row["lat"]],
+        "pincode": pincode_val,
+        "coords": [lng_val, lat_val],
+        "latitude": lat_val,
+        "longitude": lng_val,
+        "is_default": is_default,
+        "map_approved": map_approved,
+        "isDefault": bool(is_default),
+        "mapApproved": bool(map_approved),
         "department": row["department"],
         "priority": row["priority"],
         "slaHours": row["sla_hours"],
@@ -766,7 +853,7 @@ def _row_to_internal(row: sqlite3.Row) -> Dict[str, Any]:
         "rating": rating,
         "submittedAt": row["submitted_at"],
         "updatedAt": row["updated_at"],
-        "resolvedAt": row["resolved_at"] if "resolved_at" in row.keys() else None,
+        "resolvedAt": row["resolved_at"] if "resolved_at" in keys else None,
         "aiAnalysis": json.loads(row["ai_analysis_json"] or "{}"),
         "timeline": json.loads(row["timeline_json"] or "[]"),
         "agentTrace": json.loads(row["agent_trace_json"] or "[]"),
@@ -789,8 +876,14 @@ def serialize_public_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "category": c["category"],
         "description": c["description"],
         "location": c["location"],
+        "street_area": c.get("street_area", ""),
         "landmark": c["landmark"],
+        "pincode": c.get("pincode", ""),
         "coords": c["coords"],
+        "latitude": c.get("latitude", c["coords"][1] if c.get("coords") else None),
+        "longitude": c.get("longitude", c["coords"][0] if c.get("coords") else None),
+        "is_default": int(c.get("is_default", 1 if c.get("isDefault") else 0)),
+        "map_approved": int(c.get("map_approved", 1 if c.get("mapApproved") else 0)),
         "department": c["department"],
         "priority": c["priority"],
         "slaHours": c["slaHours"],
@@ -807,6 +900,7 @@ def serialize_public_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "hasPhoto": bool(c.get("photoPath")),
         "emergencyFlag": bool(c.get("emergencyFlag")),
         "hitlRequired": bool(c.get("hitlRequired")),
+        "isDemo": (c.get("aiAnalysis") or {}).get("mode") == "seeded",
         "timeline": c["timeline"],
     }
 
@@ -819,8 +913,16 @@ def serialize_admin_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "category": c["category"],
         "description": c["description"],
         "location": c["location"],
+        "street_area": c.get("street_area", ""),
         "landmark": c["landmark"],
+        "pincode": c.get("pincode", ""),
         "coords": c["coords"],
+        "latitude": c.get("latitude", c["coords"][1] if c.get("coords") else None),
+        "longitude": c.get("longitude", c["coords"][0] if c.get("coords") else None),
+        "is_default": int(c.get("is_default", 1 if c.get("isDefault") else 0)),
+        "map_approved": int(c.get("map_approved", 1 if c.get("mapApproved") else 0)),
+        "isDefault": bool(c.get("is_default", c.get("isDefault", False))),
+        "mapApproved": bool(c.get("map_approved", c.get("mapApproved", False))),
         "department": c["department"],
         "priority": c["priority"],
         "slaHours": c["slaHours"],
@@ -842,6 +944,7 @@ def serialize_admin_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "agentTrace": c["agentTrace"],
         "hitlRequired": bool(c.get("hitlRequired")),
         "hitlReason": c["hitlReason"],
+        "isDemo": (c.get("aiAnalysis") or {}).get("mode") == "seeded",
         "hasContactOnFile": bool(c.get("contactPrivate")),
     }
 
@@ -854,7 +957,9 @@ def serialize_owner_complaint(c: Dict[str, Any]) -> Dict[str, Any]:
         "category": c["category"],
         "description": c["description"],
         "location": c["location"],
+        "street_area": c.get("street_area", ""),
         "landmark": c["landmark"],
+        "pincode": c.get("pincode", ""),
         "coords": c["coords"],
         "department": c["department"],
         "priority": c["priority"],
@@ -956,23 +1061,194 @@ def create_citizen_user(full_name: str, email: str, password: str, phone_optiona
     return get_user_by_id(uid)
 
 
+def _default_avatar_style(name: str = "") -> Dict[str, Any]:
+    parts = [p for p in (name or "").strip().split() if p]
+    initials = ((parts[0][0] + (parts[1][0] if len(parts) > 1 else "")) if parts else "CP").upper()[:2]
+    return {
+        "mode": "initials",
+        "preset_id": "citizen-1",
+        "gradient": "ocean",
+        "ring_color": "#3b82f6",
+        "initials": initials,
+        "badge_icon": "none",
+    }
+
+
+def _row_to_user(row: sqlite3.Row) -> Dict[str, Any]:
+    keys = set(row.keys())
+    raw_style = row["avatar_style"] if "avatar_style" in keys and row["avatar_style"] else "{}"
+    try:
+        parsed_style = json.loads(raw_style) if isinstance(raw_style, str) else {}
+    except Exception:
+        parsed_style = {}
+    style = {**_default_avatar_style(row["full_name"]), **(parsed_style if isinstance(parsed_style, dict) else {})}
+    avatar_url = (row["avatar_url"] if "avatar_url" in keys else "") or ""
+    if avatar_url and style.get("mode") == "photo":
+        pass
+    return {
+        "id": row["id"],
+        "fullName": row["full_name"],
+        "displayName": ((row["display_name"] if "display_name" in keys else "") or "").strip() or row["full_name"],
+        "username": ((row["username"] if "username" in keys else "") or "").strip(),
+        "email": row["email"],
+        "phoneOptional": row["phone_optional"] or "",
+        "wardArea": row["ward_area"] or "",
+        "defaultAddress": ((row["default_address"] if "default_address" in keys else "") or "").strip(),
+        "bio": ((row["bio"] if "bio" in keys else "") or "").strip(),
+        "preferredLanguage": ((row["preferred_language"] if "preferred_language" in keys else "") or "English"),
+        "notifyEmail": bool(row["notify_email"]) if "notify_email" in keys and row["notify_email"] is not None else True,
+        "notifyResolution": bool(row["notify_resolution"]) if "notify_resolution" in keys and row["notify_resolution"] is not None else True,
+        "coverTheme": ((row["cover_theme"] if "cover_theme" in keys else "") or "ocean"),
+        "avatarUrl": avatar_url,
+        "avatarStyle": style,
+        "role": row["role"],
+        "createdAt": row["created_at"],
+        "updatedAt": ((row["updated_at"] if "updated_at" in keys else "") or row["created_at"]),
+    }
+
+
 def get_user_by_id(user_id: str) -> Optional[Dict[str, Any]]:
     with _get_connection() as conn:
         row = conn.execute(
-            "SELECT id, full_name, email, phone_optional, ward_area, role, created_at FROM users WHERE id = ?",
+            """SELECT id, full_name, display_name, username, email, phone_optional, ward_area,
+                      default_address, bio, preferred_language, notify_email, notify_resolution,
+                      cover_theme, avatar_url, avatar_style, role, created_at, updated_at
+                 FROM users WHERE id = ?""",
             (user_id,),
         ).fetchone()
     if not row:
         return None
-    return {
-        "id": row["id"],
-        "fullName": row["full_name"],
-        "email": row["email"],
-        "phoneOptional": row["phone_optional"] or "",
-        "wardArea": row["ward_area"] or "",
-        "role": row["role"],
-        "createdAt": row["created_at"],
+    return _row_to_user(row)
+
+
+def update_citizen_profile(user_id: str, updates: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Update allowed citizen profile & customization fields safely."""
+    existing = get_user_by_id(user_id)
+    if not existing:
+        return None
+    now_iso = iso_utc(utc_now())
+    allowed_map = {
+        "fullName": "full_name",
+        "displayName": "display_name",
+        "username": "username",
+        "phoneOptional": "phone_optional",
+        "wardArea": "ward_area",
+        "defaultAddress": "default_address",
+        "bio": "bio",
+        "preferredLanguage": "preferred_language",
+        "notifyEmail": "notify_email",
+        "notifyResolution": "notify_resolution",
+        "coverTheme": "cover_theme",
+        "avatarStyle": "avatar_style",
     }
+    sets: List[str] = ["updated_at = ?"]
+    vals: List[Any] = [now_iso]
+    for key, col in allowed_map.items():
+        if key not in updates or updates[key] is None:
+            continue
+        v = updates[key]
+        if key in ("notifyEmail", "notifyResolution"):
+            vals.append(1 if v else 0)
+        elif key == "avatarStyle":
+            merged = {**existing["avatarStyle"], **(v if isinstance(v, dict) else {})}
+            vals.append(json.dumps(merged))
+        else:
+            vals.append(str(v).strip())
+        sets.append(f"{col} = ?")
+    vals.append(user_id)
+    with _get_connection() as conn:
+        conn.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?", vals)
+        conn.commit()
+    return get_user_by_id(user_id)
+
+
+def change_citizen_password(user_id: str, current_password: str, new_password: str) -> Tuple[bool, str]:
+    with _get_connection() as conn:
+        row = conn.execute("SELECT password_hash, salt FROM users WHERE id = ?", (user_id,)).fetchone()
+        if not row:
+            return False, "Account not found."
+        if not verify_password(current_password, row["password_hash"], row["salt"]):
+            return False, "Current password is incorrect."
+        new_hash, new_salt = hash_password(new_password)
+        conn.execute(
+            "UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?",
+            (new_hash, new_salt, iso_utc(utc_now()), user_id),
+        )
+        conn.commit()
+    return True, "Password updated successfully."
+
+
+def reset_citizen_password_by_email(email: str, new_password: str) -> bool:
+    clean_email = (email or "").strip().lower()
+    new_hash, new_salt = hash_password(new_password)
+    with _get_connection() as conn:
+        row = conn.execute("SELECT id FROM users WHERE email = ?", (clean_email,)).fetchone()
+        if not row:
+            return False
+        conn.execute(
+            "UPDATE users SET password_hash = ?, salt = ?, updated_at = ? WHERE id = ?",
+            (new_hash, new_salt, iso_utc(utc_now()), row["id"]),
+        )
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (row["id"],))
+        conn.commit()
+    return True
+
+
+def _remove_avatar_file(avatar_url: str) -> None:
+    if not avatar_url:
+        return
+    fname = avatar_url.rsplit("/", 1)[-1]
+    if not re.match(r"^[0-9a-f]{32}\.(jpg|png|webp)$", fname):
+        return
+    path = (AVATARS_DIR / fname).resolve()
+    if path.parent == AVATARS_DIR.resolve() and path.exists():
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def set_citizen_avatar(user_id: str, filename: str) -> Optional[Dict[str, Any]]:
+    existing = get_user_by_id(user_id)
+    if not existing:
+        return None
+    old_url = existing.get("avatarUrl") or ""
+    new_url = f"/api/avatars/{filename}"
+    style = {**existing["avatarStyle"], "mode": "photo"}
+    with _get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET avatar_url = ?, avatar_style = ?, updated_at = ? WHERE id = ?",
+            (new_url, json.dumps(style), iso_utc(utc_now()), user_id),
+        )
+        conn.commit()
+    if old_url and old_url != new_url:
+        _remove_avatar_file(old_url)
+    return get_user_by_id(user_id)
+
+
+def delete_citizen_avatar(user_id: str) -> Optional[Dict[str, Any]]:
+    existing = get_user_by_id(user_id)
+    if not existing:
+        return None
+    old_url = existing.get("avatarUrl") or ""
+    style = {**existing["avatarStyle"], "mode": "initials"}
+    with _get_connection() as conn:
+        conn.execute(
+            "UPDATE users SET avatar_url = '', avatar_style = ?, updated_at = ? WHERE id = ?",
+            (json.dumps(style), iso_utc(utc_now()), user_id),
+        )
+        conn.commit()
+    if old_url:
+        _remove_avatar_file(old_url)
+    return get_user_by_id(user_id)
+
+
+def get_citizen_stats(user_id: str) -> Dict[str, int]:
+    comps = get_complaints_by_user(user_id)
+    total = len(comps)
+    resolved = sum(1 for c in comps if c["status"] == "Resolved")
+    in_progress = sum(1 for c in comps if c["status"] in ("Assigned", "In Progress"))
+    return {"total": total, "in_progress": in_progress, "resolved": resolved}
 
 
 def authenticate_citizen(email: str, password: str) -> Optional[Dict[str, Any]]:
@@ -1059,7 +1335,11 @@ def export_user_data(user_id: str) -> Optional[Dict[str, Any]]:
 
 
 def delete_user_account(user_id: str) -> bool:
-    """Delete citizen account & sessions, and detach personal fields from complaints."""
+    """Delete citizen account, avatar & sessions, and detach personal fields from complaints."""
+    existing = get_user_by_id(user_id)
+    if not existing:
+        return False
+    old_avatar = existing.get("avatarUrl") or ""
     with _get_connection() as conn:
         cur = conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
         if cur.rowcount == 0:
@@ -1070,6 +1350,8 @@ def delete_user_account(user_id: str) -> bool:
             (user_id,),
         )
         conn.commit()
+    if old_avatar:
+        _remove_avatar_file(old_avatar)
     return True
 
 
@@ -1080,6 +1362,8 @@ def reset_seed_data(actor_email: str = "system") -> List[Dict[str, Any]]:
     with _get_connection() as conn:
         conn.execute("DELETE FROM complaints")
         for rec in _build_seed_complaints():
+            rec["is_default"] = 1
+            rec["map_approved"] = 1
             _insert_complaint_row(conn, rec)
         conn.commit()
     log_audit_event(
@@ -1093,6 +1377,60 @@ def reset_seed_data(actor_email: str = "system") -> List[Dict[str, Any]]:
         action_taken="restored_seed_dataset",
     )
     return get_all_complaints_internal()
+
+
+def reset_map_data(actor_email: str = "system") -> Tuple[int, List[Dict[str, Any]]]:
+    """Delete all non-default user complaints (is_default = 0) and keep/restore only the 12 clean defaults."""
+    with _get_connection() as conn:
+        deleted = conn.execute("DELETE FROM complaints WHERE COALESCE(is_default, 0) = 0").rowcount
+        for rec in _build_seed_complaints():
+            conn.execute("DELETE FROM complaints WHERE id = ?", (rec["id"],))
+            rec["is_default"] = 1
+            rec["map_approved"] = 1
+            _insert_complaint_row(conn, rec)
+        conn.commit()
+    log_audit_event(
+        actor_email=actor_email,
+        action="map_reset",
+        target_id="complaints",
+        old_value=f"deleted_{deleted}_user_complaints",
+        new_value="12_default_map_points",
+        event_type="admin_action",
+        route="/api/admin/reset-map",
+        action_taken="restored_default_map_points",
+    )
+    return deleted, get_all_complaints_internal()
+
+
+def approve_complaint_for_map(complaint_id: str, status: Optional[str] = None, actor_email: str = "system") -> Optional[Dict[str, Any]]:
+    """Mark a complaint as approved for the live public map (map_approved = 1) and optionally update status."""
+    existing = get_complaint_internal(complaint_id)
+    if not existing:
+        return None
+    now_iso = iso_utc(utc_now())
+    with _get_connection() as conn:
+        conn.execute(
+            "UPDATE complaints SET map_approved = 1, updated_at = ? WHERE id = ?",
+            (now_iso, existing["id"]),
+        )
+        conn.commit()
+    if status and status != existing["status"]:
+        update_complaint(
+            complaint_id=existing["id"],
+            status=status,
+            timeline_note="Approved for live public map by administrator.",
+        )
+    log_audit_event(
+        actor_email=actor_email,
+        action="map_approved",
+        target_id=existing["id"],
+        old_value=f"map_approved={existing.get('map_approved', 0)}",
+        new_value="map_approved=1",
+        event_type="admin_action",
+        route=f"/api/admin/complaints/{existing['id']}/approve",
+        action_taken="approved_for_public_map",
+    )
+    return get_complaint_internal(existing["id"])
 
 
 def get_next_complaint_id() -> str:
@@ -1112,6 +1450,29 @@ def get_all_complaints_internal() -> List[Dict[str, Any]]:
     return [_row_to_internal(r) for r in rows]
 
 
+def get_approved_map_complaints() -> List[Dict[str, Any]]:
+    """Public live map feed: strictly complaints with map_approved = 1 and valid coordinates."""
+    import math
+
+    approved = []
+    for c in get_all_complaints_internal():
+        if int(c.get("map_approved", 0)) != 1:
+            continue
+        lat_val = c.get("latitude")
+        lng_val = c.get("longitude")
+        try:
+            lat_f = float(lat_val)
+            lng_f = float(lng_val)
+        except (TypeError, ValueError):
+            continue
+        if not (math.isfinite(lat_f) and math.isfinite(lng_f)):
+            continue
+        if not (-90.0 <= lat_f <= 90.0 and -180.0 <= lng_f <= 180.0):
+            continue
+        approved.append(c)
+    return approved
+
+
 def get_complaint_internal(complaint_id: str) -> Optional[Dict[str, Any]]:
     target = (complaint_id or "").strip().upper()
     if not target:
@@ -1129,7 +1490,7 @@ def find_duplicate_complaints(category: str, location: str, limit: int = 3) -> L
         return []
     with _get_connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM complaints WHERE category = ? AND status != 'Resolved' ORDER BY upvotes DESC, submitted_at DESC",
+            "SELECT * FROM complaints WHERE category = ? AND status NOT IN ('Resolved', 'Rejected') ORDER BY upvotes DESC, submitted_at DESC",
             (category,),
         ).fetchall()
 
@@ -1234,6 +1595,27 @@ def update_complaint(
                     step["note"] = new_note or safe_timeline_note or "Resolved and closed."
                 elif i == 2:
                     step["note"] = "Assigned to municipal field unit."
+            elif new_status == "Rejected":
+                if i < 2:
+                    step["done"] = True
+                    step["current"] = False
+                elif i == 2:
+                    step["done"] = True
+                    step["current"] = False
+                    step["date"] = now_iso
+                    step["note"] = f"Rejected: {new_note or safe_timeline_note}"
+                elif i == 3:
+                    step["done"] = False
+                    step["current"] = False
+                    step["note"] = "Closed without dispatch."
+                else:
+                    step["done"] = True
+                    step["current"] = False
+                    step["date"] = now_iso
+                    step["note"] = f"Closed (Rejected) — {new_note or safe_timeline_note}"
+
+    if new_status == "Rejected":
+        new_hitl = False
 
     with _get_connection() as conn:
         conn.execute(
@@ -1326,13 +1708,14 @@ def get_dashboard_stats() -> Dict[str, Any]:
         "exactPending": sum(1 for c in items if c["status"] == "Pending"),
         "assignedCount": sum(1 for c in items if c["status"] == "Assigned"),
         "infoRequested": sum(1 for c in items if c["status"] == "Info Requested"),
-        "criticalOpen": sum(1 for c in items if c["priority"] == "Critical" and c["status"] != "Resolved"),
+        "rejectedCount": sum(1 for c in items if c["status"] == "Rejected"),
+        "criticalOpen": sum(1 for c in items if c["priority"] == "Critical" and c["status"] not in ("Resolved", "Rejected")),
         "breachedCount": breached,
         "atRiskCount": at_risk,
         "slaCompliance": sla_compliance,
         "avgRating": avg_rating,
         "ratingCount": len(rated),
-        "hitlCount": sum(1 for c in items if c.get("hitlRequired") and c["status"] != "Resolved"),
+        "hitlCount": sum(1 for c in items if c.get("hitlRequired") and c["status"] not in ("Resolved", "Rejected")),
         "departmentCounts": dept_counts,
         "categoryCounts": cat_counts,
         "serverTimeUtc": iso_utc(utc_now()),
@@ -1472,11 +1855,13 @@ def get_analytics_data(
     pending_count = sum(1 for c in items if c["status"] in ("Pending", "Assigned", "Info Requested"))
     in_progress_count = sum(1 for c in items if c["status"] == "In Progress")
     resolved_count = sum(1 for c in items if c["status"] == "Resolved")
+    rejected_count = sum(1 for c in items if c["status"] == "Rejected")
     pending_vs_resolved = {
         "pending": pending_count,
         "inProgress": in_progress_count,
         "openTotal": pending_count + in_progress_count,
         "resolved": resolved_count,
+        "rejected": rejected_count,
         "total": len(items),
     }
 

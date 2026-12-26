@@ -4,13 +4,14 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Official Command Centre — CivicPulse</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Cpath d='M16 7a6 6 0 0 0-6 6c0 4.5 6 12 6 12s6-7.5 6-12a6 6 0 0 0-6-6Zm0 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z' fill='%23fff'/%3E%3C/svg%3E" />
   <script>
     (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
   <link rel="stylesheet" href="css/style.css" />
   <link rel="stylesheet" href="css/animations.css" />
 </head>
@@ -31,7 +32,10 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="loginPassword">Password</label>
-          <input type="password" id="loginPassword" class="form-control" autocomplete="current-password" required />
+          <div class="pw-field-wrap">
+            <input type="password" id="loginPassword" class="form-control" autocomplete="current-password" required />
+            <button type="button" class="pw-eye-btn" data-toggle-password="loginPassword" aria-label="Show password"></button>
+          </div>
         </div>
         <button type="submit" id="adminLoginSubmitBtn" class="btn btn-primary btn-lg" style="width:100%;margin-top:0.25rem;">Sign In</button>
       </form>
@@ -104,6 +108,7 @@
               <div class="card-header">
                 <div><h2 id="tableHeading" style="font-size:1.08rem;">Complaint Management</h2><p id="tableSubheading" style="font-size:0.82rem;color:var(--text-muted);margin-top:2px;">Search, filter, sort, approve HITL, and export records.</p></div>
                 <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+                  <button type="button" class="btn btn-danger-outline btn-sm" data-open-reset-map>Reset Map Data</button>
                   <button type="button" id="clearFiltersBtn" class="btn btn-secondary btn-sm">Clear Filters</button>
                   <button type="button" id="exportCsvBtn" class="btn btn-primary btn-sm">Export CSV</button>
                 </div>
@@ -117,7 +122,7 @@
                   <div class="table-filters">
                     <select id="filterCategory" class="form-control" aria-label="Filter by category"><option value="ALL">All Categories</option></select>
                     <select id="filterPriority" class="form-control" aria-label="Filter by priority"><option value="ALL">All Priorities</option><option value="Critical">Critical</option><option value="High">High</option><option value="Medium">Medium</option><option value="Low">Low</option></select>
-                    <select id="filterStatus" class="form-control" aria-label="Filter by status"><option value="ALL">All Statuses</option><option value="PENDING_GROUP">Pending + Assigned + Info Req.</option><option value="Pending">Pending Only</option><option value="Assigned">Assigned</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select>
+                    <select id="filterStatus" class="form-control" aria-label="Filter by status"><option value="ALL">All Statuses</option><option value="PENDING_GROUP">Pending + Assigned + Info Req.</option><option value="Pending">Pending Only</option><option value="Assigned">Assigned</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option><option value="Rejected">Rejected</option></select>
                   </div>
                 </div>
               </div>
@@ -133,6 +138,7 @@
                       <th class="sortable" data-sort="sla">SLA Status <span class="sort-indicator">↕</span></th>
                       <th class="sortable" data-sort="upvotes">Upvotes <span class="sort-indicator">↕</span></th>
                       <th class="sortable" data-sort="status">Status <span class="sort-indicator">↕</span></th>
+                      <th>Map Visibility</th>
                       <th class="sortable" data-sort="submittedAt">Submitted <span class="sort-indicator">↕</span></th>
                       <th>Action</th>
                     </tr>
@@ -157,25 +163,32 @@
           <div id="departmentsGrid" class="dept-grid"></div>
         </section>
 
-        <!-- LIVE MAP (Leaflet + Optional Google Maps) -->
+        <!-- LIVE MAP (Leaflet + OpenStreetMap / Carto Voyager) -->
         <section id="view-map" class="admin-view">
           <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:var(--space-3);">
-            <div><h2 style="font-size:1.25rem;">Live Operations Map</h2><p style="font-size:0.88rem;color:var(--text-secondary);">Synced live with SQLite; marker colors reflect latest status &amp; HITL flags.</p></div>
-            <button type="button" id="adminMapRefreshBtn" class="btn btn-secondary btn-sm">Sync Live Map</button>
+            <div><h2 style="font-size:1.25rem;">Live Operations Map</h2><p style="font-size:0.88rem;color:var(--text-secondary);">Shows all complaints — approved pins appear publicly; dashed pins await map approval.</p></div>
+            <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+              <button type="button" id="adminMapFitAllBtn" class="btn btn-secondary btn-sm">Fit All Pins</button>
+              <button type="button" id="adminMapRefreshBtn" class="btn btn-secondary btn-sm">Sync Live Map</button>
+              <button type="button" id="adminResetMapBtn" class="btn btn-danger-outline btn-sm" data-open-reset-map>Reset Map Data</button>
+            </div>
           </div>
           <div class="map-shell">
-            <div class="map-toolbar">
-              <div class="map-legend">
-                <span class="legend-item"><span class="legend-dot" style="background:#d97706;"></span>Pending</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#2563eb;"></span>In Progress</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#059669;"></span>Resolved</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#dc2626;"></span>Info Needed</span>
+            <div class="map-toolbar" style="flex-wrap:wrap;">
+              <div class="map-filter-row" style="margin-top:0;">
+                <select id="adminMapFilterCategory" class="form-control" aria-label="Filter admin map by category"><option value="ALL">All Categories</option></select>
+                <select id="adminMapFilterStatus" class="form-control" aria-label="Filter admin map by status"><option value="ALL">All Statuses</option></select>
               </div>
               <span id="adminMapStatus" style="font-size:0.8rem;color:var(--text-muted);">Syncing live markers...</span>
             </div>
+            <div id="adminMapCategoryLegend" class="map-cat-legend" style="padding:0.45rem var(--space-5);border-bottom:1px solid var(--border-color);" aria-label="Category icon legend"></div>
             <div class="admin-map-stage" style="position:relative;">
               <div id="adminLiveMap"></div>
               <div id="adminMapTileNotice" class="tile-fallback-notice" role="status"></div>
+            </div>
+            <div class="map-search-status">
+              <span>Click any marker to review details or approve it for the public map.</span>
+              <span>India-wide zoom (4) to street level (19) • OpenStreetMap contributors.</span>
             </div>
           </div>
         </section>
@@ -322,15 +335,29 @@
         <div class="review-controls-panel">
           <div class="review-controls-grid">
             <div><label for="reviewDeptSelect" class="form-label" style="margin-bottom:0.35rem;">Department</label><select id="reviewDeptSelect" class="form-control"></select></div>
-            <div><label for="reviewStatusSelect" class="form-label" style="margin-bottom:0.35rem;">Workflow Status</label><select id="reviewStatusSelect" class="form-control"><option value="Pending">Pending</option><option value="Assigned">Assigned</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option></select></div>
+            <div><label for="reviewStatusSelect" class="form-label" style="margin-bottom:0.35rem;">Workflow Status</label><select id="reviewStatusSelect" class="form-control"><option value="Pending">Pending</option><option value="Assigned">Assigned</option><option value="Info Requested">Info Requested</option><option value="In Progress">In Progress</option><option value="Resolved">Resolved</option><option value="Rejected">Rejected</option></select></div>
           </div>
           <div><label for="reviewOfficerInput" class="form-label" style="margin-bottom:0.35rem;">Assigned Officer (Internal)</label><input type="text" id="reviewOfficerInput" class="form-control" placeholder="e.g., R. Sharma (Zone B)" /></div>
           <div><label for="reviewResolutionNote" class="form-label" style="margin-bottom:0.35rem;">Resolution / Action Note</label><textarea id="reviewResolutionNote" class="form-control" rows="2" style="min-height:70px;"></textarea></div>
           <div style="display:flex;align-items:center;justify-content:space-between;gap:0.75rem;flex-wrap:wrap;">
-            <div style="display:flex;gap:0.55rem;"><button type="button" id="requestInfoBtn" class="btn btn-warning btn-sm">Request Info</button><button type="button" id="approveBtn" class="btn btn-success btn-sm">Approve (In Progress)</button></div>
+            <div style="display:flex;gap:0.55rem;flex-wrap:wrap;"><button type="button" id="approveMapModalBtn" class="btn btn-primary btn-sm" style="display:none;">Approve for Map</button><button type="button" id="requestInfoBtn" class="btn btn-warning btn-sm">Request Info</button><button type="button" id="approveBtn" class="btn btn-success btn-sm">Approve (In Progress)</button><button type="button" id="rejectBtn" class="btn btn-danger-outline btn-sm">Reject (with Reason)</button></div>
             <button type="button" id="saveStatusBtn" class="btn btn-primary btn-sm">Save Update</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Confirm Reset Map Data Modal -->
+  <div id="resetMapModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="resetMapModalTitle" aria-hidden="true">
+    <div class="modal-dialog" style="max-width:440px;">
+      <div class="modal-header"><h3 id="resetMapModalTitle" style="font-size:1.1rem;">Reset Map Data</h3><button type="button" class="icon-close-btn" data-close-modal="resetMapModal" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
+      <div class="modal-body">
+        <p style="font-size:0.92rem;color:var(--text-secondary);">Remove all extra user complaints and restore the 12 default map points?</p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary btn-sm" data-close-modal="resetMapModal">Cancel</button>
+        <button type="button" id="confirmResetMapBtn" class="btn btn-danger-outline btn-sm">Reset Map Data</button>
       </div>
     </div>
   </div>
@@ -350,7 +377,7 @@
     </div>
   </div>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
   <script src="js/main.js"></script>
   <script src="js/interactions.js"></script>

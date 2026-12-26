@@ -36,14 +36,17 @@
   };
 
   const PRIORITY_RANK = { Critical: 4, High: 3, Medium: 2, Low: 1 };
-  let adminMap = null;
-  let adminLayer = null;
+  let adminLfMap = null;
+  let adminMarkersLayer = null;
+  let adminSelectedId = null;
 
   document.addEventListener('DOMContentLoaded', async () => {
     if (!document.getElementById('adminSidebar')) return;
 
     await CivicMeta.load();
     populateMetaDropdowns();
+    const admCatLegend = document.getElementById('adminMapCategoryLegend');
+    if (admCatLegend && window.CivicLeaflet) CivicLeaflet.renderCategoryLegend(admCatLegend);
     applySettings(CivicSettings.get());
     initSidebarAndRouting();
     initKpiCards();
@@ -53,7 +56,7 @@
     initAuthGate();
 
     window.addEventListener('civic:themechange', () => { if (state.view === 'analytics') renderCharts(); });
-    window.addEventListener('resize', () => { if (adminMap && state.view === 'map') adminMap.invalidateSize(); });
+    window.addEventListener('resize', () => { if (adminLfMap && state.view === 'map') { try { adminLfMap.invalidateSize(); } catch {} } });
   });
 
   function populateMetaDropdowns() {
@@ -71,6 +74,16 @@
     if (analyticsDeptSel) {
       analyticsDeptSel.innerHTML = `<option value="ALL">All Departments</option>` +
         meta.departments.map((d) => `<option value="${CivicUI.escapeHtml(d)}">${CivicUI.escapeHtml(d)}</option>`).join('');
+    }
+    const admMapCat = document.getElementById('adminMapFilterCategory');
+    if (admMapCat) {
+      admMapCat.innerHTML = `<option value="ALL">All Categories</option>` +
+        meta.categories.map((c) => `<option value="${CivicUI.escapeHtml(c.value)}">${CivicUI.escapeHtml(c.label)}</option>`).join('');
+    }
+    const admMapSt = document.getElementById('adminMapFilterStatus');
+    if (admMapSt) {
+      admMapSt.innerHTML = `<option value="ALL">All Statuses</option>` +
+        meta.statuses.map((s) => `<option value="${CivicUI.escapeHtml(s)}">${CivicUI.escapeHtml(s)}</option>`).join('');
     }
   }
 
@@ -227,7 +240,33 @@
     const refreshAudit = document.getElementById('refreshAuditBtn');
     if (refreshAudit) refreshAudit.addEventListener('click', loadAuditLogs);
     const mapRefresh = document.getElementById('adminMapRefreshBtn');
-    if (mapRefresh) mapRefresh.addEventListener('click', async () => { await loadAdminData(); renderAdminMap(true); CivicUI.toast('Map synced from SQLite.', 'info'); });
+    if (mapRefresh) mapRefresh.addEventListener('click', async () => { await loadAdminData(); renderAdminMap(true); CivicUI.toast('Live map synced from SQLite.', 'info'); });
+    const admFit = document.getElementById('adminMapFitAllBtn');
+    if (admFit) admFit.addEventListener('click', () => renderAdminMap(true));
+    const admCat = document.getElementById('adminMapFilterCategory');
+    const admSt = document.getElementById('adminMapFilterStatus');
+    if (admCat) admCat.addEventListener('change', () => renderAdminMap(true));
+    if (admSt) admSt.addEventListener('change', () => renderAdminMap(true));
+    // Reset Map Data buttons (Admin-only)
+    document.querySelectorAll('[data-open-reset-map]').forEach((btn) => {
+      btn.addEventListener('click', () => CivicUI.openModal('resetMapModal'));
+    });
+    const confirmResetMapBtn = document.getElementById('confirmResetMapBtn');
+    if (confirmResetMapBtn) {
+      confirmResetMapBtn.addEventListener('click', async () => {
+        confirmResetMapBtn.disabled = true;
+        const res = await CivicAPI.adminResetMap();
+        confirmResetMapBtn.disabled = false;
+        if (!res.ok) {
+          CivicUI.toast(res.error || 'Failed to reset map data.', 'error');
+          return;
+        }
+        CivicUI.closeModal('resetMapModal');
+        await loadAdminData();
+        renderAdminMap(true);
+        CivicUI.toast(`Map reset complete! Restored ${res.data && res.data.count ? res.data.count : 12} default map points.`, 'success');
+      });
+    }
     const applyAna = document.getElementById('applyAnalyticsFilterBtn');
     if (applyAna) applyAna.addEventListener('click', () => renderCharts());
     const resetAna = document.getElementById('resetAnalyticsFilterBtn');
@@ -321,7 +360,7 @@
     if (state.page > totalPages) state.page = totalPages;
 
     if (rows.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:2rem;color:var(--text-muted);">No matching complaints.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" style="text-align:center;padding:2rem;color:var(--text-muted);">No matching complaints.</td></tr>`;
       if (summaryEl) summaryEl.textContent = 'Showing 0 complaints';
       if (pagEl) pagEl.innerHTML = '';
       return;
@@ -330,23 +369,29 @@
     const start = (state.page - 1) * perPage;
     const slice = rows.slice(start, start + perPage);
     tbody.innerHTML = slice.map((c) => {
-      const hitlTag = c.hitlRequired && c.status !== 'Resolved' ? '<br><span class="hitl-table-badge">HITL Pending</span>' : '';
+      const hitlTag = c.hitlRequired && c.status !== 'Resolved' && c.status !== 'Rejected' ? '<br><span class="hitl-table-badge">HITL Pending</span>' : '';
+      const isApproved = Number(c.map_approved) === 1 || c.mapApproved === true;
+      const mapCell = isApproved
+        ? `<span class="badge badge-resolved" style="white-space:nowrap;"><span class="badge-dot"></span>Live on Map</span>`
+        : `<button type="button" class="btn btn-primary btn-sm" style="white-space:nowrap;" data-approve-map-id="${CivicUI.escapeHtml(c.id)}">Approve for Map</button>`;
       return `
         <tr>
           <td><span class="table-id">${CivicUI.escapeHtml(c.id)}</span>${hitlTag}</td>
           <td>${CivicUI.escapeHtml(c.category)}</td>
-          <td>${CivicUI.escapeHtml(c.location)}</td>
+          <td>${CivicUI.escapeHtml(CivicUI.formatLocation(c.location, c.pincode, c.street_area))}</td>
           <td>${CivicUI.escapeHtml(c.department)}</td>
           <td>${CivicUI.getPriorityBadge(c.priority)}</td>
           <td>${CivicUI.getSlaBadge(c.sla)}</td>
           <td><span class="upvote-pill ${(c.upvotes || 1) >= 5 ? 'hot' : ''}">▲ ${Number(c.upvotes) || 1}</span></td>
           <td>${CivicUI.getStatusBadge(c.status)}</td>
+          <td>${mapCell}</td>
           <td class="tabular">${CivicUI.formatDate(c.submittedAt)}</td>
           <td><button type="button" class="btn btn-secondary btn-sm" data-review-id="${CivicUI.escapeHtml(c.id)}">Review</button></td>
         </tr>
       `;
     }).join('');
     tbody.querySelectorAll('[data-review-id]').forEach((b) => b.addEventListener('click', () => openReviewModal(b.getAttribute('data-review-id'))));
+    tbody.querySelectorAll('[data-approve-map-id]').forEach((b) => b.addEventListener('click', () => approveForMap(b.getAttribute('data-approve-map-id'), b)));
     if (summaryEl) summaryEl.textContent = `Showing ${start + 1}–${start + slice.length} of ${rows.length}`;
     if (pagEl) {
       if (totalPages <= 1) pagEl.innerHTML = '';
@@ -400,11 +445,17 @@
     document.getElementById('reviewModalId').textContent = c.id;
     document.getElementById('reviewModalTitle').textContent = c.title;
     document.getElementById('reviewDescription').textContent = c.description;
-    document.getElementById('reviewLocation').textContent = c.location;
+    document.getElementById('reviewLocation').textContent = CivicUI.formatLocation(c.location, c.pincode, c.street_area);
     document.getElementById('reviewLandmark').textContent = c.landmark || 'Not provided';
     document.getElementById('reviewDepartment').textContent = c.department;
     document.getElementById('reviewSubmitted').textContent = CivicUI.formatDate(c.submittedAt, true);
-    document.getElementById('reviewBadges').innerHTML = `${CivicUI.getStatusBadge(c.status)} ${CivicUI.getPriorityBadge(c.priority)} ${CivicUI.getSlaBadge(c.sla)}`;
+    const isApproved = Number(c.map_approved) === 1 || c.mapApproved === true;
+    const mapBadge = isApproved
+      ? `<span class="badge badge-resolved"><span class="badge-dot"></span>Live on Map</span>`
+      : `<span class="badge badge-pending"><span class="badge-dot"></span>Pending Map Approval</span>`;
+    document.getElementById('reviewBadges').innerHTML = `${CivicUI.getStatusBadge(c.status)} ${CivicUI.getPriorityBadge(c.priority)} ${CivicUI.getSlaBadge(c.sla)} ${mapBadge}`;
+    const approveMapModalBtn = document.getElementById('approveMapModalBtn');
+    if (approveMapModalBtn) approveMapModalBtn.style.display = isApproved ? 'none' : '';
     document.getElementById('reviewUpvoteBadge').textContent = `▲ ${Number(c.upvotes) || 1}`;
     document.getElementById('reviewDeptSelect').value = c.department;
     document.getElementById('reviewStatusSelect').value = c.status;
@@ -412,7 +463,7 @@
     document.getElementById('reviewResolutionNote').value = c.resolutionNote || '';
 
     const hitlBanner = document.getElementById('reviewHitlBanner');
-    hitlBanner.classList.toggle('visible', Boolean(c.hitlRequired) && c.status !== 'Resolved');
+    hitlBanner.classList.toggle('visible', Boolean(c.hitlRequired) && c.status !== 'Resolved' && c.status !== 'Rejected');
     document.getElementById('reviewHitlReason').textContent = c.hitlReason || 'Supervisor review required.';
 
     const ai = c.aiAnalysis || {};
@@ -471,10 +522,54 @@
     CivicUI.toast(`Updated ${res.data.id} (${res.data.status}).`, 'success');
   }
 
+  async function approveForMap(complaintId, triggerBtn = null) {
+    if (triggerBtn) { triggerBtn.disabled = true; triggerBtn.textContent = 'Approving...'; }
+    const res = await CivicAPI.adminApproveMap(complaintId);
+    if (!res.ok || !res.data) {
+      if (triggerBtn) { triggerBtn.disabled = false; triggerBtn.textContent = 'Approve for Map'; }
+      CivicUI.toast(res.error || 'Could not approve complaint for map.', 'error');
+      return false;
+    }
+    const idx = state.complaints.findIndex((x) => x.id === res.data.id);
+    if (idx !== -1) state.complaints[idx] = res.data;
+    refreshAll();
+    if (state.activeComplaintId === res.data.id && document.getElementById('reviewModal').classList.contains('open')) {
+      openReviewModal(res.data.id);
+    }
+    CivicUI.toast(`${res.data.id} is now Live on Map!`, 'success');
+    return true;
+  }
+
   function initReviewModalActions() {
-    document.getElementById('saveStatusBtn').addEventListener('click', () => saveUpdate(document.getElementById('reviewStatusSelect').value, 'Official update recorded.'));
+    const approveMapModalBtn = document.getElementById('approveMapModalBtn');
+    if (approveMapModalBtn) {
+      approveMapModalBtn.addEventListener('click', () => {
+        if (state.activeComplaintId) approveForMap(state.activeComplaintId, approveMapModalBtn);
+      });
+    }
+    document.getElementById('saveStatusBtn').addEventListener('click', () => {
+      const st = document.getElementById('reviewStatusSelect').value;
+      if (st === 'Rejected' && document.getElementById('reviewResolutionNote').value.trim().length < 5) {
+        CivicUI.toast('Please enter a rejection reason (at least 5 characters) in Resolution / Action Note.', 'warning');
+        document.getElementById('reviewResolutionNote').focus();
+        return;
+      }
+      saveUpdate(st, st === 'Rejected' ? 'Rejected by admin with reason.' : 'Official update recorded.');
+    });
     document.getElementById('approveBtn').addEventListener('click', () => saveUpdate('In Progress', 'Approved for field dispatch.'));
     document.getElementById('requestInfoBtn').addEventListener('click', () => saveUpdate('Info Requested', 'Additional details requested.'));
+    const rejectBtn = document.getElementById('rejectBtn');
+    if (rejectBtn) {
+      rejectBtn.addEventListener('click', () => {
+        const noteEl = document.getElementById('reviewResolutionNote');
+        if (!noteEl || noteEl.value.trim().length < 5) {
+          CivicUI.toast('Enter a clear rejection reason (5+ chars) in Resolution / Action Note first.', 'warning');
+          if (noteEl) noteEl.focus();
+          return;
+        }
+        saveUpdate('Rejected', 'Complaint rejected with documented reason.', false);
+      });
+    }
     const hitlBtn = document.getElementById('approveHitlBtn');
     hitlBtn.addEventListener('click', async () => {
       if (window.CivicMotion) window.CivicMotion.pop(hitlBtn);
@@ -500,27 +595,67 @@
   function renderAdminMap(fitAll = false) {
     const el = document.getElementById('adminLiveMap');
     if (!el || typeof window.L === 'undefined') return;
-    if (!adminMap) {
-      adminMap = L.map('adminLiveMap').setView([CivicUI.DEFAULT_COORDS[1], CivicUI.DEFAULT_COORDS[0]], 12);
-      const adminTiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '&copy; OpenStreetMap', maxZoom: 19 }).addTo(adminMap);
-      CivicUI.attachTileFallback(adminTiles, document.getElementById('adminMapTileNotice'));
-      adminLayer = L.layerGroup().addTo(adminMap);
+    if (!adminLfMap) {
+      adminLfMap = CivicLeaflet.createMap('adminLiveMap', {
+        center: CivicLeaflet.DELHI_CENTER,
+        zoom: 12,
+        noticeEl: document.getElementById('adminMapTileNotice')
+      });
     }
-    adminMap.invalidateSize();
-    adminLayer.clearLayers();
+    if (!adminLfMap) return;
+    try { adminLfMap.invalidateSize(); } catch {}
+    if (adminMarkersLayer) adminMarkersLayer.clearLayers();
+    else adminMarkersLayer = L.layerGroup().addTo(adminLfMap);
+
+    const cat = (document.getElementById('adminMapFilterCategory') || {}).value || 'ALL';
+    const st = (document.getElementById('adminMapFilterStatus') || {}).value || 'ALL';
+    const filtered = state.complaints.filter((c) => (cat === 'ALL' || c.category === cat) && (st === 'ALL' || c.status === st));
     const pts = [];
-    state.complaints.forEach((c) => {
-      if (!Array.isArray(c.coords) || c.coords.length !== 2) return;
-      const lat = Number(c.coords[1]), lng = Number(c.coords[0]);
-      pts.push([lat, lng]);
-      const cls = c.status === 'In Progress' ? 'progress' : c.status === 'Resolved' ? 'resolved' : c.status === 'Info Requested' ? 'info' : 'pending';
-      const icon = L.divIcon({ className: 'cp-leaflet-wrapper', html: `<div class="cp-leaflet-pin ${cls}"></div>`, iconSize: [22, 22], iconAnchor: [11, 11] });
-      const popup = L.popup().setContent(`<div class="popup-id">${CivicUI.escapeHtml(c.id)}</div><div class="popup-title">${CivicUI.escapeHtml(c.title)}</div><div style="margin:0.35rem 0;">${CivicUI.getStatusBadge(c.status)} ${CivicUI.getPriorityBadge(c.priority)}</div><button type="button" class="btn btn-secondary btn-sm" onclick="window.__openReview('${CivicUI.escapeHtml(c.id)}')">Review</button>`);
-      L.marker([lat, lng], { icon }).bindPopup(popup).addTo(adminLayer);
-    });
+    let count = 0;
+
     window.__openReview = (id) => openReviewModal(id);
-    if (fitAll && pts.length > 1) adminMap.fitBounds(pts, { padding: [40, 40], maxZoom: 14 });
-    document.getElementById('adminMapStatus').textContent = `Synced ${pts.length} live markers`;
+    window.__approveMap = (id) => approveForMap(id);
+
+    filtered.forEach((c) => {
+      const latLng = CivicLeaflet.getLatLng(c);
+      if (!latLng) return;
+      const isApproved = Number(c.map_approved) === 1 || c.mapApproved === true;
+      const icon = CivicLeaflet.createCategoryIcon(c.category, c.status, adminSelectedId === c.id, isApproved);
+      const mapStateHtml = isApproved
+        ? `<span class="badge badge-resolved"><span class="badge-dot"></span>Live on Map</span>`
+        : `<span class="badge badge-pending"><span class="badge-dot"></span>Pending Map Approval</span>`;
+      const approveBtnHtml = isApproved
+        ? ''
+        : `<button type="button" class="btn btn-success btn-sm" onclick="window.__approveMap('${CivicUI.escapeHtml(c.id)}')">Approve for Map</button>`;
+      const demoBadge = (Number(c.is_default) === 1 || c.isDemo) ? '<span class="demo-pin-badge">Default</span>' : '';
+      const popupHtml =
+        `<div class="cp-lf-popup">` +
+        `<div class="cp-lf-popup-top">${CivicLeaflet.getCategoryBadgeHtml(c.category)} ${demoBadge}</div>` +
+        `<div class="popup-id" style="margin-top:4px;">${CivicUI.escapeHtml(c.id)}</div>` +
+        `<div class="popup-title">${CivicUI.escapeHtml(c.title)}</div>` +
+        `<div class="popup-meta">${CivicUI.escapeHtml(CivicUI.formatLocation(c.location, c.pincode, c.street_area))}</div>` +
+        `<div style="margin:0.35rem 0;display:flex;gap:0.3rem;flex-wrap:wrap;">${CivicUI.getStatusBadge(c.status)} ${mapStateHtml}</div>` +
+        `<div style="display:flex;gap:0.4rem;flex-wrap:wrap;margin-top:0.45rem;">` +
+        `${approveBtnHtml}` +
+        `<button type="button" class="btn btn-primary btn-sm" onclick="window.__openReview('${CivicUI.escapeHtml(c.id)}')">Review</button>` +
+        `</div></div>`;
+
+      const marker = L.marker(latLng, { icon, title: `${c.id} • ${c.category} (${c.status})` })
+        .bindPopup(popupHtml, { maxWidth: 310, className: 'cp-lf-popup-container' })
+        .addTo(adminMarkersLayer);
+      marker.on('click', () => { adminSelectedId = c.id; });
+      pts.push(latLng);
+      count++;
+    });
+
+    if (fitAll) {
+      if (pts.length > 1) adminLfMap.fitBounds(L.latLngBounds(pts), { padding: [45, 45], maxZoom: 15 });
+      else if (pts.length === 1) adminLfMap.setView(pts[0], 16);
+      else adminLfMap.setView(CivicLeaflet.INDIA_CENTER, 5);
+    }
+    const statusEl = document.getElementById('adminMapStatus');
+    const liveCount = filtered.filter((c) => Number(c.map_approved) === 1 || c.mapApproved === true).length;
+    if (statusEl) statusEl.textContent = `Showing ${count} markers (${liveCount} live on public map, ${count - liveCount} awaiting approval)`;
   }
 
   function toggleChartEmpty(canvasId, emptyId, isEmpty) {
@@ -596,11 +731,15 @@
     const prEmpty = pr.total === 0;
     toggleChartEmpty('chartStatus', 'emptyChartStatus', prEmpty);
     if (!prEmpty) {
+      const labels = ['Pending / Assigned / Info', 'In Progress', 'Resolved'];
+      const vals = [pr.pending, pr.inProgress, pr.resolved];
+      const colors = ['#d97706', '#2563eb', '#059669'];
+      if (pr.rejected > 0) { labels.push('Rejected'); vals.push(pr.rejected); colors.push('#dc2626'); }
       state.charts.status = new Chart(document.getElementById('chartStatus'), {
         type: 'doughnut',
         data: {
-          labels: ['Pending / Assigned / Info', 'In Progress', 'Resolved'],
-          datasets: [{ data: [pr.pending, pr.inProgress, pr.resolved], backgroundColor: ['#d97706', '#2563eb', '#059669'] }]
+          labels,
+          datasets: [{ data: vals, backgroundColor: colors }]
         },
         options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { color: text } } } }
       });

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from dotenv import load_dotenv
 
-load_dotenv()
+load_dotenv(override=True)
 
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 
@@ -29,20 +29,22 @@ def _sanitize_api_key(raw: Optional[str]) -> str:
     return key
 
 
-def _sanitize_error_reason(exc: Exception) -> str:
-    msg = str(exc) or exc.__class__.__name__
-    low = msg.lower()
-    if "429" in msg or "quota" in low or "rate limit" in low or "resource_exhausted" in low:
-        return "Gemini quota or rate limit exceeded (429)."
-    if "401" in msg or "403" in msg or "api_key" in low or "permission" in low or "invalid" in low:
-        return "Gemini API authentication failed (check GEMINI_API_KEY)."
-    if "404" in msg or "not_found" in low:
-        return "Configured GEMINI_MODEL was not found (404)."
-    if "timeout" in low or "timed out" in low or "deadline" in low:
-        return "Gemini request timed out."
-    if "connect" in low or "network" in low or "dns" in low or "name resolution" in low:
-        return "Network error reaching Gemini API."
-    return f"Gemini request failed ({exc.__class__.__name__})."
+def _redact_secrets(text: str, api_key: str = "") -> str:
+    out = text or ""
+    if api_key and api_key in out:
+        out = out.replace(api_key, "[REDACTED]")
+    out = re.sub(r"AQ\.[A-Za-z0-9._-]+", "[REDACTED]", out)
+    out = re.sub(r"AIza[A-Za-z0-9_-]{10,}", "[REDACTED]", out)
+    return out
+
+
+def _sanitize_error_reason(exc: Exception, api_key: str = "") -> str:
+    cls_name = exc.__class__.__name__
+    raw_msg = _redact_secrets(str(exc).strip(), api_key)
+    short_msg = " ".join(raw_msg.split())[:240]
+    if short_msg:
+        return f"{cls_name}: {short_msg}"
+    return cls_name
 
 
 def _parse_data_url(data_url: Optional[str]) -> Optional[Tuple[str, bytes]]:
@@ -110,7 +112,7 @@ class GeminiClient:
                 self._client = genai.Client(api_key=self.api_key)
                 print(f"[llm_client] Gemini client initialized (model={self.model}, key_len={len(self.api_key)})")
             except Exception as exc:
-                self.last_error = _sanitize_error_reason(exc)
+                self.last_error = _sanitize_error_reason(exc, self.api_key)
                 print(f"[llm_client] Init failed: {self.last_error}")
                 self._client = None
         else:
@@ -167,7 +169,7 @@ class GeminiClient:
             self.last_error = None
             return _extract_json_block(getattr(response, "text", "") or "")
         except Exception as exc:
-            self.last_error = _sanitize_error_reason(exc)
+            self.last_error = _sanitize_error_reason(exc, self.api_key)
             print(f"[llm_client] Gemini JSON call failed: {self.last_error}")
             return None
 
@@ -226,12 +228,12 @@ class GeminiClient:
                         continue
                     break
 
-            reason = _sanitize_error_reason(last_exc) if last_exc else "Gemini returned an empty response."
+            reason = _sanitize_error_reason(last_exc, self.api_key) if last_exc else "Gemini returned an empty response."
             self.last_error = reason
             print(f"[llm_client] Gemini text call failed: {reason}")
             return None, reason
         except Exception as exc:
-            reason = _sanitize_error_reason(exc)
+            reason = _sanitize_error_reason(exc, self.api_key)
             self.last_error = reason
             print(f"[llm_client] Gemini text call failed: {reason}")
             return None, reason

@@ -27,7 +27,7 @@ CANONICAL_CATEGORIES: List[Dict[str, str]] = [
 CATEGORY_DEPT_MAP: Dict[str, str] = {c["value"]: c["department"] for c in CANONICAL_CATEGORIES}
 CATEGORY_PRIORITY_MAP: Dict[str, str] = {c["value"]: c["basePriority"] for c in CANONICAL_CATEGORIES}
 VALID_CATEGORIES: List[str] = [c["value"] for c in CANONICAL_CATEGORIES]
-VALID_STATUSES: List[str] = ["Pending", "Assigned", "Info Requested", "In Progress", "Resolved"]
+VALID_STATUSES: List[str] = ["Pending", "Assigned", "Info Requested", "In Progress", "Resolved", "Rejected"]
 PRIORITY_ORDER: List[str] = ["Low", "Medium", "High", "Critical"]
 
 SLA_HOURS_MAP: Dict[str, int] = {
@@ -182,6 +182,14 @@ def evaluate_sla_status(status: str, sla_deadline_iso: Optional[str]) -> Dict[st
             "hoursRemaining": None,
             "detail": "Closed under SLA tracking",
         }
+    if status == "Rejected":
+        return {
+            "key": "met",
+            "label": "Closed",
+            "sortRank": 1,
+            "hoursRemaining": None,
+            "detail": "Rejected / closed with reason",
+        }
 
     deadline_dt = parse_iso(sla_deadline_iso)
     if not deadline_dt:
@@ -221,7 +229,7 @@ def evaluate_sla_status(status: str, sla_deadline_iso: Optional[str]) -> Dict[st
 
 
 def escalate_priority_on_upvote(current_priority: str, upvotes: int, status: str) -> Tuple[str, bool]:
-    if status == "Resolved" or upvotes < UPVOTE_ESCALATION_THRESHOLD:
+    if status in ("Resolved", "Rejected") or upvotes < UPVOTE_ESCALATION_THRESHOLD:
         return current_priority, False
     if current_priority not in PRIORITY_ORDER:
         return current_priority, False

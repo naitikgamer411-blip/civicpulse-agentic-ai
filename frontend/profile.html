@@ -3,9 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Citizen Profile — CivicPulse</title>
+  <title>My Profile &amp; Account — CivicPulse</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%233b82f6'/%3E%3Cpath d='M16 7a6 6 0 0 0-6 6c0 4.5 6 12 6 12s6-7.5 6-12a6 6 0 0 0-6-6Zm0 8a2 2 0 1 1 0-4 2 2 0 0 1 0 4Z' fill='%23fff'/%3E%3C/svg%3E" />
+  <meta name="description" content="Manage your CivicPulse citizen profile, customize your avatar, view filed complaints, and control privacy settings." />
   <script>
-    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');}catch(e){}})();
+    (function(){try{var p=localStorage.getItem('civicpulse_theme')||'system';var d=p==='dark'||(p==='system'&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light');var m=localStorage.getItem('civicpulse_motion')==='reduced'?'reduced':'on';document.documentElement.setAttribute('data-motion',m);}catch(e){}})();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -16,66 +18,99 @@
 <body>
   <header class="site-header">
     <div class="container navbar">
-      <a href="index.html" class="brand"><span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
-      <nav class="nav-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a></nav>
+      <a href="index.html" class="brand"><span class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 11h1m4 0h1m-6 4h1m4 0h1"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="index.html" class="nav-link">Home</a>
+        <a href="how-it-works.html" class="nav-link">How It Works</a>
+        <a href="helplines.html" class="nav-link">Helplines</a>
+        <a href="assistant.html" class="nav-link">PulseAI</a>
+        <div class="settings-menu">
+          <button type="button" class="nav-link settings-nav-btn" data-settings-toggle aria-haspopup="menu" aria-expanded="false">Settings <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg></button>
+          <div class="settings-popover" role="menu">
+            <div class="settings-pop-section"><div class="settings-pop-label">Theme</div><div class="seg-choice-row"><button type="button" class="seg-choice-btn" data-theme-choice="light">Light</button><button type="button" class="seg-choice-btn" data-theme-choice="dark">Dark</button><button type="button" class="seg-choice-btn" data-theme-choice="system">System</button></div></div>
+            <div class="settings-pop-section"><div class="settings-pop-label">UI Animations</div><div class="seg-choice-row two-col"><button type="button" class="seg-choice-btn" data-motion-choice="on">On</button><button type="button" class="seg-choice-btn" data-motion-choice="reduced">Reduced</button></div></div>
+            <a href="privacy.html" class="settings-pop-link">Privacy Notice &rarr;</a>
+          </div>
+        </div>
+      </nav>
       <div class="nav-actions">
-        <a href="profile.html" class="nav-admin-btn active" id="navAccountBtn">Sign Up / Login</a>
-        <div class="theme-menu">
-          <button type="button" class="theme-toggle-btn" data-theme-toggle aria-haspopup="menu" aria-expanded="false" aria-label="Change theme"><span data-theme-icon></span></button>
-          <div class="theme-dropdown" role="menu"><button type="button" class="theme-option" data-theme-choice="light">Light</button><button type="button" class="theme-option" data-theme-choice="dark">Dark</button><button type="button" class="theme-option" data-theme-choice="system">System</button></div>
+        <div class="account-menu">
+          <a href="profile.html" id="navAccountBtn" class="nav-avatar-btn" aria-label="Sign In or Sign Up" title="Sign In / Sign Up" aria-haspopup="menu" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.8 3.6-6.2 8-6.2s8 2.4 8 6.2"/></svg></a>
+          <div id="navAccountDropdown" class="account-dropdown" role="menu"></div>
         </div>
         <button type="button" id="mobileMenuBtn" class="mobile-menu-btn" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobileDrawer"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
       </div>
     </div>
   </header>
-  <div id="mobileDrawer" class="mobile-drawer"><nav class="mobile-drawer-links"><a href="index.html" class="nav-link">Home</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="assistant.html" class="nav-link">AI Civic Assistant</a><a href="profile.html" class="nav-admin-btn">Sign Up / Login</a></nav></div>
+  <div id="mobileDrawer" class="mobile-drawer"><nav class="mobile-drawer-links"><a href="index.html" class="nav-link">Home</a><a href="how-it-works.html" class="nav-link">How It Works</a><a href="helplines.html" class="nav-link">Helplines</a><a href="assistant.html" class="nav-link">PulseAI</a><a href="complaint.html" class="nav-link">Register Complaint</a><a href="track.html" class="nav-link">Track Complaint</a><a href="profile.html" id="mobileAccountLink" class="nav-link active">Sign In / Sign Up</a></nav></div>
 
   <main>
     <section class="page-hero">
       <div class="container">
-        <div class="page-hero-top">
-          <div>
-            <div class="section-eyebrow">Citizen Account</div>
-            <h1>Sign Up, Login &amp; My Complaints</h1>
-            <p>Link filed grievances to your profile, view private evidence photos, export your data, or delete your account anytime. No government IDs required.</p>
-          </div>
-          <span class="privacy-shield-badge" title="Passwords hashed with PBKDF2-SHA256 + per-user random salt">Privacy Protected</span>
-        </div>
+        <div class="section-eyebrow">Citizen Account</div>
+        <h1>Your CivicPulse Profile</h1>
+        <p>Customize your profile and avatar, track your filed complaints, and manage your privacy settings anytime. No government IDs required.</p>
       </div>
     </section>
 
     <section class="section-sm">
       <div class="container">
-        <div class="demo-banner" style="margin-bottom:var(--space-5);" role="note">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4m0-4h.01"/></svg>
-          <div><strong>Storage Notice:</strong> Citizen accounts and newly submitted records persist in FastAPI + SQLite, and automatically reset to the 12 seeded demo records whenever the Render Free Tier container restarts.</div>
-        </div>
-
-        <!-- Logged-Out View (Sliding Tabs: Login / Sign Up) -->
-        <div id="authView" class="card" style="max-width:520px;margin:0 auto;" data-tab-container>
-          <div class="card-header" style="justify-content:center;">
-            <div class="cp-tabs" role="tablist" aria-label="Citizen authentication">
-              <button type="button" class="cp-tab-btn active" role="tab" aria-selected="true" data-tab-target="tabLogin">Login</button>
-              <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="tabSignup">Create Account</button>
+        <!-- Logged-Out View: Modern 2-Column Split-Screen Auth Portal -->
+        <div id="authView" class="auth-split-shell" data-tab-container>
+          <div class="auth-brand-panel">
+            <div>
+              <div style="display:flex;align-items:center;gap:0.75rem;margin-bottom:1.1rem;">
+                <span id="authBrandMascot"></span>
+                <div>
+                  <div style="font-size:0.74rem;text-transform:uppercase;letter-spacing:0.08em;color:#7dd3fc;font-weight:700;">Citizen Portal</div>
+                  <h2 style="font-size:1.45rem;color:#fff;margin:0;">CivicPulse Citizen Access</h2>
+                </div>
+              </div>
+              <p style="font-size:0.9rem;color:rgba(241,245,249,0.88);line-height:1.5;">One secure account to file complaints, track live municipal updates, and customize your civic profile.</p>
+              <div class="auth-brand-features">
+                <div class="auth-feat-row"><span class="auth-feat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg></span><span>Live Complaint Tracking &amp; Timelines</span></div>
+                <div class="auth-feat-row"><span class="auth-feat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-3.8 3.6-6.2 8-6.2s8 2.4 8 6.2"/></svg></span><span>Custom Profile &amp; 3-Mode Avatar Studio</span></div>
+                <div class="auth-feat-row"><span class="auth-feat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg></span><span>24&times;7 PulseAI Portal Help</span></div>
+                <div class="auth-feat-row"><span class="auth-feat-icon"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg></span><span>Privacy-First — No Aadhaar or Govt ID Required</span></div>
+              </div>
+            </div>
+            <div style="font-size:0.78rem;color:rgba(226,232,240,0.75);padding-top:1rem;border-top:1px solid rgba(255,255,255,0.14);">
+              Municipal official? <a href="admin.html" style="color:#93c5fd;font-weight:600;text-decoration:underline;">Go to Official Admin Login &rarr;</a>
             </div>
           </div>
-          <div class="card-body">
+
+          <div class="auth-form-panel">
+            <div style="display:flex;justify-content:center;margin-bottom:1.25rem;">
+              <div class="cp-tabs" role="tablist" aria-label="Citizen authentication">
+                <button type="button" class="cp-tab-btn active" role="tab" aria-selected="true" data-tab-target="tabLogin">Sign In</button>
+                <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="tabSignup">Sign Up</button>
+                <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="tabForgot">Forgot Password</button>
+              </div>
+            </div>
             <div id="authError" class="login-error" role="alert"></div>
 
+            <!-- Sign In -->
             <div id="tabLogin" class="cp-tab-panel active">
               <form id="citizenLoginForm" novalidate>
                 <div class="form-group">
                   <label class="form-label" for="citLoginEmail">Email Address</label>
-                  <input type="email" id="citLoginEmail" class="form-control" autocomplete="username" required />
+                  <div class="input-icon-wrap">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+                    <input type="email" id="citLoginEmail" class="form-control" autocomplete="username" placeholder="you@example.com" required />
+                  </div>
                 </div>
                 <div class="form-group">
                   <label class="form-label" for="citLoginPassword">Password</label>
-                  <input type="password" id="citLoginPassword" class="form-control" autocomplete="current-password" required />
+                  <div class="pw-field-wrap">
+                    <input type="password" id="citLoginPassword" class="form-control" autocomplete="current-password" placeholder="Enter your password" required />
+                    <button type="button" class="pw-eye-btn" data-toggle-password="citLoginPassword" aria-label="Show password"></button>
+                  </div>
                 </div>
-                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Sign In</button>
+                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Sign In to CivicPulse</button>
               </form>
             </div>
 
+            <!-- Sign Up -->
             <div id="tabSignup" class="cp-tab-panel">
               <form id="citizenSignupForm" novalidate>
                 <div class="form-group">
@@ -84,12 +119,26 @@
                 </div>
                 <div class="form-group">
                   <label class="form-label" for="citSignupEmail">Email Address <span class="required-mark">*</span></label>
-                  <input type="email" id="citSignupEmail" class="form-control" placeholder="you@example.com" required />
+                  <div class="input-icon-wrap">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+                    <input type="email" id="citSignupEmail" class="form-control" placeholder="you@example.com" required />
+                  </div>
                 </div>
                 <div class="form-row">
                   <div class="form-group">
-                    <label class="form-label" for="citPhone">Phone <span class="optional-tag">Optional</span></label>
-                    <input type="tel" id="citPhone" class="form-control" placeholder="+91 98765 43210" />
+                    <label class="form-label" for="citPhone"><span>Indian Mobile <span class="optional-tag">Optional</span></span><span id="phoneVerifiedPill" class="verified-pill" style="display:none;">Verified &#10003;</span></label>
+                    <div style="display:flex;gap:0.4rem;">
+                      <input type="tel" id="citPhone" class="form-control" placeholder="+91 98765 43210" />
+                      <button type="button" id="sendPhoneOtpBtn" class="btn btn-secondary btn-sm" style="white-space:nowrap;">Send OTP</button>
+                    </div>
+                    <div id="citPhoneError" class="form-error" role="alert"></div>
+                    <div id="phoneOtpBox" class="otp-inline-box">
+                      <div id="phoneOtpNotice" class="otp-demo-pill"></div>
+                      <div style="display:flex;gap:0.4rem;">
+                        <input type="text" id="phoneOtpInput" class="form-control" maxlength="6" inputmode="numeric" placeholder="6-digit OTP" />
+                        <button type="button" id="verifyPhoneOtpBtn" class="btn btn-primary btn-sm">Verify</button>
+                      </div>
+                    </div>
                   </div>
                   <div class="form-group">
                     <label class="form-label" for="citWard">Ward / Area <span class="optional-tag">Optional</span></label>
@@ -97,45 +146,175 @@
                   </div>
                 </div>
                 <div class="form-group">
-                  <label class="form-label" for="citSignupPassword">Password (min 6 chars) <span class="required-mark">*</span></label>
-                  <input type="password" id="citSignupPassword" class="form-control" minlength="6" required />
+                  <label class="form-label" for="citSignupPassword">
+                    <span>Password (8+ chars) <span class="required-mark">*</span></span>
+                    <button type="button" id="suggestPwBtn" style="border:none;background:none;color:var(--accent-text);font-size:0.76rem;font-weight:600;cursor:pointer;padding:0;">Suggest Strong Password</button>
+                  </label>
+                  <div class="pw-field-wrap">
+                    <input type="password" id="citSignupPassword" class="form-control" minlength="8" placeholder="Mix uppercase, numbers &amp; symbol" required />
+                    <button type="button" class="pw-eye-btn" data-toggle-password="citSignupPassword" aria-label="Show password"></button>
+                  </div>
+                  <div id="signupPwMeter"></div>
                 </div>
-                <p style="font-size:0.78rem;color:var(--text-muted);margin-bottom:var(--space-4);">CivicPulse never asks for Aadhaar, PAN, or any government ID.</p>
+                <p style="font-size:0.76rem;color:var(--text-muted);margin-bottom:0.85rem;">CivicPulse never asks for Aadhaar, PAN, or any government ID.</p>
                 <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Create Citizen Account</button>
+              </form>
+            </div>
+
+            <!-- Forgot Password (6-Digit OTP) -->
+            <div id="tabForgot" class="cp-tab-panel">
+              <form id="forgotSendForm" novalidate>
+                <p style="font-size:0.85rem;color:var(--text-secondary);margin-bottom:0.9rem;">Enter your registered email to receive a 6-digit reset code.</p>
+                <div class="form-group">
+                  <label class="form-label" for="forgotEmail">Registered Email</label>
+                  <input type="email" id="forgotEmail" class="form-control" placeholder="you@example.com" required />
+                </div>
+                <button type="submit" id="sendResetOtpBtn" class="btn btn-primary btn-lg" style="width:100%;">Send Reset Code</button>
+              </form>
+
+              <div id="forgotVerifyBox" class="otp-inline-box" style="margin-top:0.9rem;">
+                <div id="forgotOtpNotice" class="otp-demo-pill"></div>
+                <div style="display:flex;gap:0.45rem;">
+                  <input type="text" id="forgotOtpInput" class="form-control" maxlength="6" inputmode="numeric" placeholder="Enter 6-digit code" />
+                  <button type="button" id="verifyResetOtpBtn" class="btn btn-primary btn-sm">Verify Code</button>
+                </div>
+              </div>
+
+              <form id="forgotResetForm" style="display:none;margin-top:0.9rem;" novalidate>
+                <div class="form-group">
+                  <label class="form-label" for="forgotNewPassword">New Password (8+ chars)</label>
+                  <div class="pw-field-wrap">
+                    <input type="password" id="forgotNewPassword" class="form-control" minlength="8" required />
+                    <button type="button" class="pw-eye-btn" data-toggle-password="forgotNewPassword" aria-label="Show password"></button>
+                  </div>
+                  <div id="forgotPwMeter"></div>
+                </div>
+                <button type="submit" class="btn btn-primary btn-lg" style="width:100%;">Reset Password</button>
               </form>
             </div>
           </div>
         </div>
 
-        <!-- Signed-In Profile View -->
-        <div id="profileView" class="profile-grid" style="display:none;">
-          <aside class="card">
-            <div class="card-header">
-              <h2 style="font-size:1.05rem;">My Profile</h2>
-              <button type="button" id="citizenLogoutBtn" class="btn btn-secondary btn-sm">Logout</button>
-            </div>
-            <div class="card-body">
-              <div style="display:flex;flex-direction:column;gap:0.65rem;font-size:0.9rem;">
-                <div><span class="kv-label">Name</span><div id="profName" class="kv-value">—</div></div>
-                <div><span class="kv-label">Email</span><div id="profEmail" class="kv-value">—</div></div>
-                <div><span class="kv-label">Phone (Private)</span><div id="profPhone" class="kv-value">—</div></div>
-                <div><span class="kv-label">Ward / Area</span><div id="profWard" class="kv-value">—</div></div>
+        <!-- Signed-In Profile Studio -->
+        <div id="profileView" style="display:none;" data-tab-container>
+          <div class="prof-cover-card">
+            <div id="profCoverBanner" class="prof-cover-banner"></div>
+            <div class="prof-cover-body">
+              <div style="display:flex;align-items:flex-end;gap:1rem;flex-wrap:wrap;">
+                <div class="prof-avatar-holder">
+                  <div id="profAvatarSlot"></div>
+                  <button type="button" id="openAvatarStudioBtn" class="prof-avatar-edit-btn" title="Edit Avatar" aria-label="Edit Avatar">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  </button>
+                </div>
+                <div style="padding-bottom:0.2rem;">
+                  <h2 id="profDisplayHeading" style="font-size:1.35rem;">Citizen</h2>
+                  <div style="font-size:0.84rem;color:var(--text-muted);display:flex;gap:0.6rem;flex-wrap:wrap;margin-top:2px;">
+                    <span id="profHandle">@citizen</span>
+                    <span id="profWardBadge"></span>
+                    <span id="profMemberSince"></span>
+                  </div>
+                </div>
               </div>
-              <div style="display:flex;flex-direction:column;gap:0.55rem;margin-top:var(--space-5);padding-top:var(--space-4);border-top:1px solid var(--border-color);">
-                <a href="complaint.html" class="btn btn-primary btn-sm" style="width:100%;">Register New Complaint</a>
-                <button type="button" id="exportMyDataBtn" class="btn btn-secondary btn-sm" style="width:100%;">Export My Data (JSON)</button>
-                <button type="button" id="openDeleteAccountBtn" class="btn btn-danger-outline btn-sm" style="width:100%;">Delete My Account</button>
+              <div class="prof-stat-pills">
+                <div class="prof-stat-pill"><strong id="profStatTotal">0</strong><span>Total Filed</span></div>
+                <div class="prof-stat-pill"><strong id="profStatActive">0</strong><span>Active</span></div>
+                <div class="prof-stat-pill"><strong id="profStatResolved">0</strong><span>Resolved</span></div>
+                <button type="button" id="citizenLogoutBtn" class="btn btn-secondary btn-sm">Sign Out</button>
               </div>
             </div>
-          </aside>
+          </div>
 
-          <div class="card">
-            <div class="card-header">
-              <h2 style="font-size:1.08rem;">My Filed Complaints</h2>
-              <span id="profComplaintCount" class="badge" style="background:var(--bg-surface-alt);color:var(--text-secondary);">0</span>
+          <div style="margin-bottom:var(--space-5);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.75rem;">
+            <div class="cp-tabs" role="tablist" aria-label="Profile sections">
+              <button type="button" class="cp-tab-btn active" role="tab" aria-selected="true" data-tab-target="profTabInfo">Profile &amp; Info</button>
+              <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="profTabComplaints" id="profTabComplaintsBtn">My Complaints</button>
+              <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="profTabSecurity">Security &amp; Privacy</button>
             </div>
-            <div class="card-body" id="myComplaintsList">
-              <p style="color:var(--text-muted);font-size:0.9rem;">No complaints linked to your account yet.</p>
+            <a href="complaint.html" class="btn btn-primary btn-sm">+ Register New Complaint</a>
+          </div>
+
+          <!-- Tab 1: Profile & Info -->
+          <div id="profTabInfo" class="cp-tab-panel active">
+            <form id="profileEditForm" class="card">
+              <div class="card-header"><h3 style="font-size:1.05rem;">Personal Details &amp; Customization</h3></div>
+              <div class="card-body">
+                <div class="form-row">
+                  <div class="form-group"><label class="form-label" for="editFullName">Full Name</label><input type="text" id="editFullName" class="form-control" required /></div>
+                  <div class="form-group"><label class="form-label" for="editDisplayName">Display Name</label><input type="text" id="editDisplayName" class="form-control" maxlength="80" /></div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label class="form-label" for="editUsername">Username</label><input type="text" id="editUsername" class="form-control" placeholder="ananya.rao" maxlength="30" /></div>
+                  <div class="form-group"><label class="form-label" for="editWard">Ward / Area</label><input type="text" id="editWard" class="form-control" maxlength="120" /></div>
+                </div>
+                <div class="form-row">
+                  <div class="form-group"><label class="form-label" for="editPhone">Phone (Optional &amp; Private)</label><input type="tel" id="editPhone" class="form-control" maxlength="30" placeholder="+91 98765 43210" /><div id="editPhoneError" class="form-error" role="alert"></div></div>
+                  <div class="form-group"><label class="form-label" for="editLanguage">Preferred Language</label><select id="editLanguage" class="form-control"><option value="English">English</option><option value="Hindi">Hindi</option><option value="Hinglish">Hinglish</option></select></div>
+                </div>
+                <div class="form-group"><label class="form-label" for="editDefaultAddr">Default Street Address (auto-fills new complaint location)</label><input type="text" id="editDefaultAddr" class="form-control" maxlength="220" placeholder="e.g., Block C, Karol Bagh" /></div>
+                <div class="form-group">
+                  <label class="form-label" for="editBio"><span>Short Bio</span><span id="bioCharCount" class="char-count">0 / 160</span></label>
+                  <textarea id="editBio" class="form-control" rows="2" maxlength="160" style="min-height:70px;" placeholder="Tell your neighborhood a little about yourself..."></textarea>
+                </div>
+                <div class="form-group">
+                  <label class="form-label">Profile Cover Theme</label>
+                  <div id="coverSwatchGrid" class="cover-swatch-grid"></div>
+                </div>
+                <div style="display:flex;justify-content:flex-end;">
+                  <button type="submit" id="saveProfileBtn" class="btn btn-primary">Save Profile Changes</button>
+                </div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Tab 2: My Complaints -->
+          <div id="profTabComplaints" class="cp-tab-panel">
+            <div class="card">
+              <div class="card-header"><h3 style="font-size:1.05rem;">My Filed Complaints</h3><span id="profComplaintCount" class="badge" style="background:var(--bg-surface-alt);color:var(--text-secondary);">0</span></div>
+              <div class="card-body" id="myComplaintsList"><p style="color:var(--text-muted);font-size:0.9rem;">No complaints linked to your account yet.</p></div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Security & Privacy -->
+          <div id="profTabSecurity" class="cp-tab-panel">
+            <div class="settings-grid">
+              <div class="card">
+                <div class="card-header"><h3 style="font-size:1.02rem;">Notification Preferences</h3></div>
+                <div class="card-body">
+                  <div class="toggle-row"><div><div style="font-weight:600;font-size:0.9rem;">Email updates</div><div style="font-size:0.78rem;color:var(--text-muted);">Receive ticket confirmation &amp; status updates.</div></div><label class="switch"><input type="checkbox" id="prefNotifyEmail" /><span class="switch-slider"></span></label></div>
+                  <div class="toggle-row"><div><div style="font-weight:600;font-size:0.9rem;">Resolution alerts</div><div style="font-size:0.78rem;color:var(--text-muted);">Notify me when my complaint is resolved.</div></div><label class="switch"><input type="checkbox" id="prefNotifyResolution" /><span class="switch-slider"></span></label></div>
+                  <button type="button" id="saveNotifPrefsBtn" class="btn btn-primary btn-sm" style="margin-top:0.85rem;">Save Preferences</button>
+                </div>
+              </div>
+
+              <div class="card">
+                <div class="card-header"><h3 style="font-size:1.02rem;">Change Password</h3></div>
+                <div class="card-body">
+                  <form id="changePasswordForm">
+                    <div class="form-group">
+                      <label class="form-label" for="cpCurrPass">Current Password</label>
+                      <div class="pw-field-wrap"><input type="password" id="cpCurrPass" class="form-control" required /><button type="button" class="pw-eye-btn" data-toggle-password="cpCurrPass" aria-label="Show password"></button></div>
+                    </div>
+                    <div class="form-group">
+                      <label class="form-label" for="cpNewPass">New Password (8+ chars)</label>
+                      <div class="pw-field-wrap"><input type="password" id="cpNewPass" class="form-control" minlength="8" required /><button type="button" class="pw-eye-btn" data-toggle-password="cpNewPass" aria-label="Show password"></button></div>
+                      <div id="cpPwMeter"></div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm">Update Password</button>
+                  </form>
+                </div>
+              </div>
+
+              <div class="card" style="grid-column:1 / -1;">
+                <div class="card-header"><h3 style="font-size:1.02rem;">Your Data &amp; Account Controls</h3></div>
+                <div class="card-body" style="display:flex;gap:0.75rem;flex-wrap:wrap;justify-content:space-between;align-items:center;">
+                  <div style="font-size:0.85rem;color:var(--text-secondary);">Download a copy of your personal profile and filed complaints anytime, or permanently delete your account.</div>
+                  <div style="display:flex;gap:0.6rem;flex-wrap:wrap;">
+                    <button type="button" id="exportMyDataBtn" class="btn btn-secondary btn-sm">Export My Data (JSON)</button>
+                    <button type="button" id="openDeleteAccountBtn" class="btn btn-danger-outline btn-sm">Delete My Account</button>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -143,15 +322,81 @@
     </section>
   </main>
 
+  <!-- 3-Tab Avatar & Image Studio Modal -->
+  <div id="avatarStudioModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="avatarStudioTitle" aria-hidden="true">
+    <div class="modal-dialog modal-lg" data-tab-container>
+      <div class="modal-header">
+        <h3 id="avatarStudioTitle" style="font-size:1.12rem;">Avatar &amp; Image Studio</h3>
+        <button type="button" class="icon-close-btn" data-close-modal="avatarStudioModal" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex;justify-content:center;margin-bottom:var(--space-4);">
+          <div class="cp-tabs" role="tablist">
+            <button type="button" class="cp-tab-btn active" role="tab" aria-selected="true" data-tab-target="avTabUpload">Upload &amp; Edit Photo</button>
+            <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="avTabPreset">Preset Avatars</button>
+            <button type="button" class="cp-tab-btn" role="tab" aria-selected="false" data-tab-target="avTabInitials">Custom Initials</button>
+          </div>
+        </div>
+
+        <!-- Tab 1: Upload & Crop -->
+        <div id="avTabUpload" class="cp-tab-panel active">
+          <div style="display:flex;flex-direction:column;align-items:center;gap:0.9rem;">
+            <div class="avatar-crop-stage">
+              <canvas id="avatarCropCanvas" width="240" height="240" aria-label="Drag to reposition cropped avatar"></canvas>
+            </div>
+            <div style="display:flex;gap:0.6rem;flex-wrap:wrap;justify-content:center;align-items:center;">
+              <input type="file" id="avatarFileInput" accept="image/jpeg,image/png,image/webp" class="sr-only" />
+              <button type="button" id="pickAvatarFileBtn" class="btn btn-secondary btn-sm">Choose Photo</button>
+              <button type="button" id="avatarRotateBtn" class="btn btn-secondary btn-sm">Rotate 90&deg;</button>
+              <button type="button" id="avatarRemovePhotoBtn" class="btn btn-danger-outline btn-sm">Remove Photo</button>
+            </div>
+            <div style="display:flex;align-items:center;gap:0.65rem;width:100%;max-width:300px;">
+              <label for="avatarZoomSlider" style="font-size:0.8rem;color:var(--text-muted);">Zoom</label>
+              <input type="range" id="avatarZoomSlider" min="1" max="2.5" step="0.05" value="1" style="flex:1;" />
+              <span id="avatarZoomVal" style="font-size:0.78rem;width:34px;text-align:right;">1.0x</span>
+            </div>
+            <div style="width:100%;max-width:320px;">
+              <div class="settings-pop-label" style="text-align:center;">Ring Color</div>
+              <div id="uploadRingSwatches" class="ring-swatch-row" style="justify-content:center;"></div>
+            </div>
+            <button type="button" id="saveCroppedAvatarBtn" class="btn btn-primary btn-sm">Save Photo Avatar</button>
+          </div>
+        </div>
+
+        <!-- Tab 2: Preset Avatars -->
+        <div id="avTabPreset" class="cp-tab-panel">
+          <div style="display:flex;justify-content:center;margin-bottom:1rem;" id="presetPreviewSlot"></div>
+          <div id="presetAvatarsGrid" class="avatar-preset-grid"></div>
+          <div style="display:flex;gap:1.5rem;flex-wrap:wrap;justify-content:center;margin-bottom:1rem;">
+            <div><div class="settings-pop-label">Background</div><div id="presetGradSwatches" class="ring-swatch-row"></div></div>
+            <div><div class="settings-pop-label">Ring Color</div><div id="presetRingSwatches" class="ring-swatch-row"></div></div>
+          </div>
+          <div style="text-align:center;"><button type="button" id="savePresetAvatarBtn" class="btn btn-primary btn-sm">Save Preset Avatar</button></div>
+        </div>
+
+        <!-- Tab 3: Custom Initials / Badge -->
+        <div id="avTabInitials" class="cp-tab-panel">
+          <div style="display:flex;justify-content:center;margin-bottom:1rem;" id="initialsPreviewSlot"></div>
+          <div class="form-row" style="max-width:440px;margin:0 auto 1rem;">
+            <div class="form-group"><label class="form-label" for="customInitialsInput">Initials (1–2 chars)</label><input type="text" id="customInitialsInput" class="form-control" maxlength="2" placeholder="CP" /></div>
+            <div class="form-group"><label class="form-label" for="customBadgeIconSelect">Corner Icon</label><select id="customBadgeIconSelect" class="form-control"><option value="none">None</option><option value="shield">Shield</option><option value="leaf">Leaf</option><option value="spark">Spark</option><option value="city">City</option><option value="heart">Heart</option></select></div>
+          </div>
+          <div style="display:flex;gap:1.5rem;flex-wrap:wrap;justify-content:center;margin-bottom:1rem;">
+            <div><div class="settings-pop-label">Background</div><div id="initGradSwatches" class="ring-swatch-row"></div></div>
+            <div><div class="settings-pop-label">Ring Color</div><div id="initRingSwatches" class="ring-swatch-row"></div></div>
+          </div>
+          <div style="text-align:center;"><button type="button" id="saveInitialsAvatarBtn" class="btn btn-primary btn-sm">Save Initials Badge</button></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Typed DELETE Account Confirmation Modal -->
   <div id="deleteAccountModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="delAccTitle" aria-hidden="true">
     <div class="modal-dialog" style="max-width:440px;">
-      <div class="modal-header">
-        <h3 id="delAccTitle" style="font-size:1.1rem;">Delete My Account</h3>
-        <button type="button" class="icon-close-btn" data-close-modal="deleteAccountModal" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button>
-      </div>
+      <div class="modal-header"><h3 id="delAccTitle" style="font-size:1.1rem;">Delete My Account</h3><button type="button" class="icon-close-btn" data-close-modal="deleteAccountModal" aria-label="Close"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div>
       <div class="modal-body">
-        <p style="font-size:0.89rem;color:var(--text-secondary);margin-bottom:var(--space-4);">This permanently deletes your profile, revokes all active sessions, and detaches your personal contact details from stored complaints. Type <strong>DELETE</strong> below to confirm.</p>
+        <p style="font-size:0.89rem;color:var(--text-secondary);margin-bottom:var(--space-4);">This permanently deletes your profile, avatar, and sessions, and detaches your personal details from stored complaints. Type <strong>DELETE</strong> to confirm.</p>
         <input type="text" id="deleteConfirmInput" class="form-control" placeholder="Type DELETE" />
       </div>
       <div class="modal-footer">
@@ -164,13 +409,12 @@
   <footer class="site-footer">
     <div class="container">
       <div class="footer-grid">
-        <div class="footer-brand"><a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a><p>Powered by FastAPI + SQLite (12 seeded demo records; Render Free Tier restarts revert local SQLite to seed state) and a live Gemini 4-agent triage pipeline with HITL approval.</p></div>
-        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="assistant.html">AI Civic Assistant</a></li></ul></div>
-        <div class="footer-col"><h4>Account</h4><ul class="footer-links"><li><a href="profile.html">Sign Up / Login</a></li><li><a href="profile.html">My Complaints</a></li></ul></div>
-        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Official Login</a></li></ul></div>
+        <div class="footer-brand"><a href="index.html" class="brand"><span class="brand-mark"><svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/></svg></span><span class="brand-text"><span class="brand-name">CivicPulse</span><span class="brand-tag">Smart Civic Platform</span></span></a><p>CivicPulse connects citizens with municipal departments for faster, transparent civic issue resolution.</p></div>
+        <div class="footer-col"><h4>Platform</h4><ul class="footer-links"><li><a href="index.html">Home</a></li><li><a href="how-it-works.html">How It Works</a></li><li><a href="helplines.html">Helplines</a></li><li><a href="assistant.html">PulseAI</a></li></ul></div>
+        <div class="footer-col"><h4>Services</h4><ul class="footer-links"><li><a href="complaint.html">Register Complaint</a></li><li><a href="track.html">Track Complaint</a></li><li><a href="profile.html">My Profile</a></li></ul></div>
+        <div class="footer-col"><h4>Information</h4><ul class="footer-links"><li><a href="contact.html">Contact &amp; Help Desk</a></li><li><a href="privacy.html">Privacy Notice</a></li><li><a href="terms.html">Terms of Use</a></li><li><a href="admin.html" class="official-login-link">Admin Login</a></li></ul></div>
       </div>
-      <div class="footer-bottom"><span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span><span>Not an emergency service — call <strong>112</strong> for emergencies.</span></div>
-      <div class="naming-legend"><span><strong>CivicPulse</strong> = Platform name</span><span><strong>SCG-YYYY-NNNN</strong> = Ticket ID format</span><span><strong>agentic-ai</strong> = 4-agent pipeline deployment</span></div>
+      <div class="footer-bottom"><span>&copy; <span data-current-year>2026</span> CivicPulse Smart City Platform.</span><span>Not an emergency service — call <strong>112</strong> for immediate emergencies.</span></div>
     </div>
   </footer>
 
